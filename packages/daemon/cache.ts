@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CONFIG_DIR } from "../core/token.ts";
+import { getConfigDir } from "../core/token.ts";
 
 export interface CachedActionEntry {
   role: string;
@@ -20,8 +20,17 @@ export interface MacroRecord {
   steps: MacroStep[];
 }
 
-const ACTION_CACHE_PATH = join(CONFIG_DIR, "action-cache.json");
-const MACROS_PATH = join(CONFIG_DIR, "macros.json");
+const MAX_CACHE_ENTRIES = 500;
+let cachedActionCount: number | null = null;
+let cachedConfigDir: string | null = null;
+
+function actionCachePath(): string {
+  return join(getConfigDir(), "action-cache.json");
+}
+
+function macrosPath(): string {
+  return join(getConfigDir(), "macros.json");
+}
 
 function readJsonMap<T>(path: string): Record<string, T> {
   try {
@@ -35,7 +44,9 @@ function readJsonMap<T>(path: string): Record<string, T> {
 
 function writeJsonMap<T>(path: string, data: Record<string, T>) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+  const tmp = `${path}.tmp.${process.pid}.${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
 }
 
 export function makeActionCacheKey(pageUrl: string, operation: string, target: string): string {
@@ -50,12 +61,13 @@ export function makeActionCacheKey(pageUrl: string, operation: string, target: s
 }
 
 export function lookupActionCache(pageUrl: string, operation: string, target: string): CachedActionEntry | null {
-  const map = readJsonMap<CachedActionEntry>(ACTION_CACHE_PATH);
+  const map = readJsonMap<CachedActionEntry>(actionCachePath());
   return map[makeActionCacheKey(pageUrl, operation, target)] || null;
 }
 
 export function saveActionCache(pageUrl: string, operation: string, target: string, role: string, name: string) {
-  const map = readJsonMap<CachedActionEntry>(ACTION_CACHE_PATH);
+  const path = actionCachePath();
+  const map = readJsonMap<CachedActionEntry>(path);
   const key = makeActionCacheKey(pageUrl, operation, target);
   const prev = map[key];
   map[key] = {
@@ -64,34 +76,53 @@ export function saveActionCache(pageUrl: string, operation: string, target: stri
     hitCount: (prev?.hitCount || 0) + 1,
     updatedAt: Date.now(),
   };
-  writeJsonMap(ACTION_CACHE_PATH, map);
+  const keys = Object.keys(map);
+  if (keys.length > MAX_CACHE_ENTRIES) {
+    keys.sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0));
+    for (const k of keys.slice(0, keys.length - MAX_CACHE_ENTRIES)) {
+      delete map[k];
+    }
+  }
+  writeJsonMap(path, map);
+  cachedConfigDir = getConfigDir();
+  cachedActionCount = Object.keys(map).length;
 }
 
 export function countActionCache(): number {
-  return Object.keys(readJsonMap<CachedActionEntry>(ACTION_CACHE_PATH)).length;
+  const dir = getConfigDir();
+  if (cachedActionCount !== null && cachedConfigDir === dir) {
+    return cachedActionCount;
+  }
+  cachedConfigDir = dir;
+  cachedActionCount = Object.keys(readJsonMap<CachedActionEntry>(actionCachePath())).length;
+  return cachedActionCount;
 }
 
 export function clearActionCache(): number {
-  const count = countActionCache();
-  writeJsonMap(ACTION_CACHE_PATH, {});
+  const path = actionCachePath();
+  const count = Object.keys(readJsonMap<CachedActionEntry>(path)).length;
+  writeJsonMap(path, {});
+  cachedConfigDir = getConfigDir();
+  cachedActionCount = 0;
   return count;
 }
 
 export function saveMacro(name: string, steps: MacroStep[]): MacroRecord {
-  const map = readJsonMap<MacroRecord>(MACROS_PATH);
+  const path = macrosPath();
+  const map = readJsonMap<MacroRecord>(path);
   const rec: MacroRecord = { name, createdAt: Date.now(), steps };
   map[name] = rec;
-  writeJsonMap(MACROS_PATH, map);
+  writeJsonMap(path, map);
   return rec;
 }
 
 export function getMacro(name: string): MacroRecord | null {
-  const map = readJsonMap<MacroRecord>(MACROS_PATH);
+  const map = readJsonMap<MacroRecord>(macrosPath());
   return map[name] || null;
 }
 
 export function listMacros(): Array<{ name: string; stepCount: number; createdAt: number }> {
-  const map = readJsonMap<MacroRecord>(MACROS_PATH);
+  const map = readJsonMap<MacroRecord>(macrosPath());
   return Object.values(map).map((m) => ({
     name: m.name,
     stepCount: m.steps?.length || 0,
@@ -100,9 +131,10 @@ export function listMacros(): Array<{ name: string; stepCount: number; createdAt
 }
 
 export function deleteMacro(name: string): boolean {
-  const map = readJsonMap<MacroRecord>(MACROS_PATH);
+  const path = macrosPath();
+  const map = readJsonMap<MacroRecord>(path);
   if (!(name in map)) return false;
   delete map[name];
-  writeJsonMap(MACROS_PATH, map);
+  writeJsonMap(path, map);
   return true;
 }

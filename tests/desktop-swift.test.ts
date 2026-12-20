@@ -46,6 +46,31 @@ describe("Swift 6 Desktop Engine", () => {
     expect(raw[0]).toBe(0xff);
     expect(raw[1]).toBe(0xd8);
 
+    // Concurrent pause -> blocked action -> overlay_status -> resume without stdin deadlock
+    proc.stdin.write(JSON.stringify({ id: 3, args: { action: "set_paused", paused: true } }) + "\n");
+    proc.stdin.flush();
+    const pausedResp = await readNextLine();
+    expect(pausedResp.ok).toBe(true);
+    expect(pausedResp.paused).toBe(true);
+
+    // Start an action that enters waitIfPaused()
+    proc.stdin.write(JSON.stringify({ id: 4, args: { action: "key", text: "shift", screenshot_after: false } }) + "\n");
+    // Immediately send overlay_status and set_paused(false) while id=4 is waiting
+    proc.stdin.write(JSON.stringify({ id: 5, args: { action: "overlay_status" } }) + "\n");
+    proc.stdin.write(JSON.stringify({ id: 6, args: { action: "set_paused", paused: false } }) + "\n");
+    proc.stdin.flush();
+
+    const got: Record<number, any> = {};
+    for (let i = 0; i < 3; i++) {
+      const r = await readNextLine(5000);
+      got[r.id] = r;
+    }
+    expect(got[5].ok).toBe(true);
+    expect(got[6].ok).toBe(true);
+    expect(got[6].paused).toBe(false);
+    // id=4 either resumed and failed on unsupported modifier-only key or succeeded — key thing is it did NOT deadlock 15s
+    expect(got[4]).toBeDefined();
+
     proc.stdin.end();
     proc.kill();
   }, 15000);

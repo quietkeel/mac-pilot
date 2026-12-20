@@ -1,4 +1,4 @@
-#!/Users/zysuccess/.bun/bin/bun
+#!/usr/bin/env bun
 import * as readline from "node:readline";
 import { callDaemon, ensureDaemon } from "../core/client.ts";
 import { CHROME_TOOL_DEF, COMPUTER_TOOL_DEF, MCP_INSTRUCTIONS } from "./schemas.ts";
@@ -133,7 +133,12 @@ rl.on("line", async (line) => {
     } else if (method === "tools/call") {
       const name = String(params.name || "");
       const args = (params.arguments || {}) as Record<string, unknown>;
-      if (name === "chrome") {
+      if ((modeArg === "chrome" && name === "computer") || (modeArg === "computer" && name === "chrome")) {
+        reply(id, {
+          content: [{ type: "text", text: `Tool '${name}' is disabled in --mode=${modeArg}` }],
+          isError: true,
+        });
+      } else if (name === "chrome") {
         reply(id, { content: await handleChrome(args), isError: false });
       } else if (name === "computer") {
         reply(id, { content: await handleComputer(args), isError: false });

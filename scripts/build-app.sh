@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="/Users/zysuccess/Documents/Project/mac-pilot"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PKG="$ROOT/packages/desktop-swift"
 BIN="$PKG/.build/release/mac-pilot-desktop"
 APP_DIST="$ROOT/dist/MacPilot.app"
@@ -49,7 +49,7 @@ cat > "$APP_DIST/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP_DIST" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "$APP_DIST"
 
 mkdir -p "$HOME/Applications"
 rm -rf "$APP_USER"

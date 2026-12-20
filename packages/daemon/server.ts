@@ -1,8 +1,9 @@
-#!/Users/zysuccess/.bun/bin/bun
+#!/usr/bin/env bun
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DEFAULT_PORT, DESKTOP_BIN, EXTENSION_DIR, type SemanticActParams } from "../core/protocol.ts";
-import { getOrCreateToken } from "../core/token.ts";
+import { getConfigDir, getOrCreateToken } from "../core/token.ts";
 import {
   clearActionCache,
   countActionCache,
@@ -22,7 +23,8 @@ interface PendingCall {
   timer: ReturnType<typeof setTimeout>;
 }
 
-let extWs: { send: (data: string) => number; close: () => void } | null = null;
+let extWs: { send: (data: string) => number; close: () => void; data?: { origin?: string } } | null = null;
+let extOrigin = "";
 let nextId = 1;
 const pendingExt = new Map<string, PendingCall>();
 
@@ -72,6 +74,17 @@ function ensureDesktopProc(): ChildProcessWithoutNullStreams {
     }
   });
 
+  child.stderr.on("data", () => {});
+
+  child.on("error", (err) => {
+    if (desktopProc === child) desktopProc = null;
+    for (const [id, p] of pendingDesktop) {
+      clearTimeout(p.timer);
+      p.reject(new Error(`Desktop engine error: ${err.message}`));
+      pendingDesktop.delete(id);
+    }
+  });
+
   child.on("exit", () => {
     if (desktopProc === child) desktopProc = null;
     for (const [id, p] of pendingDesktop) {
@@ -83,6 +96,23 @@ function ensureDesktopProc(): ChildProcessWithoutNullStreams {
 
   return child;
 }
+
+function cleanupDesktopProc() {
+  if (desktopProc && !desktopProc.killed) {
+    try { desktopProc.kill(); } catch {}
+    desktopProc = null;
+  }
+}
+
+process.on("exit", cleanupDesktopProc);
+process.on("SIGINT", () => {
+  cleanupDesktopProc();
+  process.exit(0);
+});
+process.on("SIGTERM", () => {
+  cleanupDesktopProc();
+  process.exit(0);
+});
 
 async function callDesktop(args: Record<string, unknown>, timeoutMs = 20000): Promise<unknown> {
   const child = ensureDesktopProc();
@@ -139,15 +169,45 @@ function rejectAllPendingExt(reason: string) {
   }
 }
 
+function allowedExtensionsPath(): string {
+  return join(getConfigDir(), "allowed-extensions.json");
+}
+
+function readAllowedExtensions(): string[] {
+  try {
+    const p = allowedExtensionsPath();
+    if (!existsSync(p)) return [];
+    const parsed = JSON.parse(readFileSync(p, "utf8"));
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pinAllowedExtension(origin: string) {
+  const p = allowedExtensionsPath();
+  mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+  writeFileSync(p, JSON.stringify([origin], null, 2) + "\n", { mode: 0o600 });
+}
+
 function isAllowedWsRequest(req: Request, url: URL): boolean {
   const origin = req.headers.get("origin") || "";
   const queryToken = url.searchParams.get("token") || "";
   if (queryToken && queryToken === LOCAL_TOKEN) return true;
-  if (origin.startsWith("chrome-extension://")) return true;
+  if (origin.startsWith("chrome-extension://")) {
+    const allowlist = readAllowedExtensions();
+    if (allowlist.length === 0) {
+      pinAllowedExtension(origin);
+      return true;
+    }
+    if (!allowlist.includes(origin)) return false;
+    if (extWs !== null && extOrigin && extOrigin !== origin) return false;
+    return true;
+  }
   return false;
 }
 
-Bun.serve({
+Bun.serve<{ origin: string }>({
   hostname: "127.0.0.1",
   port: PORT,
   fetch(req, server) {
@@ -157,7 +217,8 @@ Bun.serve({
       if (!isAllowedWsRequest(req, url)) {
         return new Response("Forbidden: invalid origin or missing token", { status: 403 });
       }
-      if (server.upgrade(req)) return;
+      const origin = req.headers.get("origin") || "";
+      if (server.upgrade(req, { data: { origin } })) return;
       return new Response("WebSocket upgrade failed", { status: 400 });
     }
 
@@ -190,6 +251,7 @@ Bun.serve({
         try { extWs.close(); } catch {}
       }
       extWs = ws;
+      extOrigin = ws.data?.origin || "";
     },
     message(ws, message) {
       if (ws !== extWs) return;
@@ -215,6 +277,7 @@ Bun.serve({
     close(ws) {
       if (ws === extWs) {
         extWs = null;
+        extOrigin = "";
         rejectAllPendingExt("Chrome 扩展已断开连接");
       }
     },
@@ -304,6 +367,8 @@ async function handleRpc(req: Request): Promise<Response> {
     }
     return jsonResp({ ok: true, result });
   } catch (err) {
-    return jsonResp({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
+    const msg = err instanceof Error ? err.message : String(err);
+    const isClientErr = /is required|Macro not found|No macro recording|Unsupported|must be a non-empty/i.test(msg);
+    return jsonResp({ ok: false, error: msg }, isClientErr ? 400 : 500);
   }
 }

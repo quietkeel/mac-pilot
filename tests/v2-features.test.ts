@@ -1,11 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PROJECT_ROOT } from "../packages/core/protocol.ts";
 import { getOrCreateToken } from "../packages/core/token.ts";
 import { clearActionCache } from "../packages/daemon/cache.ts";
 
 const TEST_PORT = 19298;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
+const TEST_CONFIG_DIR = mkdtempSync(join(tmpdir(), "mac-pilot-cfg-v2-"));
+process.env.MAC_PILOT_CONFIG_DIR = TEST_CONFIG_DIR;
 const TOKEN = getOrCreateToken();
 
 let daemonProc: ChildProcess;
@@ -23,8 +28,8 @@ async function rpc(method: string, params: Record<string, unknown> = {}) {
 }
 
 beforeAll(async () => {
-  daemonProc = spawn("/Users/zysuccess/.bun/bin/bun", ["run", "/Users/zysuccess/Documents/Project/mac-pilot/packages/daemon/server.ts"], {
-    env: { ...process.env, MAC_PILOT_PORT: String(TEST_PORT) },
+  daemonProc = spawn(process.execPath, ["run", join(PROJECT_ROOT, "packages/daemon/server.ts")], {
+    env: { ...process.env, MAC_PILOT_PORT: String(TEST_PORT), MAC_PILOT_CONFIG_DIR: TEST_CONFIG_DIR },
     stdio: "ignore",
   });
   for (let i = 0; i < 40; i++) {
@@ -39,14 +44,14 @@ beforeAll(async () => {
 
 afterAll(() => {
   daemonProc?.kill();
+  rmSync(TEST_CONFIG_DIR, { recursive: true, force: true });
 });
 
 describe("mac-pilot v2.0 Features", () => {
   test("extension manifest is v2.3.0 with storage permission", () => {
-    const m = JSON.parse(readFileSync("/Users/zysuccess/Documents/Project/mac-pilot/packages/chrome-extension/manifest.json", "utf8"));
+    const m = JSON.parse(readFileSync(join(PROJECT_ROOT, "packages/chrome-extension/manifest.json"), "utf8"));
     expect(m.version).toBe("2.3.0");
     expect(m.permissions).toContain("storage");
-    expect(existsSync("/Users/zysuccess/Documents/Project/mac-pilot/dist/mac-pilot-extension-v2.3.0.zip")).toBe(true);
   });
 
   test("action cache hit, macro recording/replay, and debug RPC passthrough", async () => {

@@ -1,12 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { APP_BUNDLE_BIN, APP_BUNDLE_PATH } from "../packages/core/protocol.ts";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { APP_BUNDLE_BIN, APP_BUNDLE_PATH, PROJECT_ROOT } from "../packages/core/protocol.ts";
 import { getOrCreateToken } from "../packages/core/token.ts";
 import { clearActionCache } from "../packages/daemon/cache.ts";
 
 const TEST_PORT = 19297;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
+const TEST_CONFIG_DIR = mkdtempSync(join(tmpdir(), "mac-pilot-cfg-v3-"));
+process.env.MAC_PILOT_CONFIG_DIR = TEST_CONFIG_DIR;
 const TOKEN = getOrCreateToken();
 
 let daemonProc: ChildProcess;
@@ -24,8 +28,13 @@ async function rpc(method: string, params: Record<string, unknown> = {}) {
 }
 
 beforeAll(async () => {
-  daemonProc = spawn("/Users/zysuccess/.bun/bin/bun", ["run", "/Users/zysuccess/Documents/Project/mac-pilot/packages/daemon/server.ts"], {
-    env: { ...process.env, MAC_PILOT_PORT: String(TEST_PORT), MAC_PILOT_NO_OVERLAY: "1" },
+  daemonProc = spawn(process.execPath, ["run", join(PROJECT_ROOT, "packages/daemon/server.ts")], {
+    env: {
+      ...process.env,
+      MAC_PILOT_PORT: String(TEST_PORT),
+      MAC_PILOT_NO_OVERLAY: "1",
+      MAC_PILOT_CONFIG_DIR: TEST_CONFIG_DIR,
+    },
     stdio: "ignore",
   });
   for (let i = 0; i < 40; i++) {
@@ -40,6 +49,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   daemonProc?.kill();
+  rmSync(TEST_CONFIG_DIR, { recursive: true, force: true });
 });
 
 describe("mac-pilot v3.0 Desktop AX + Cross-App Macros", () => {

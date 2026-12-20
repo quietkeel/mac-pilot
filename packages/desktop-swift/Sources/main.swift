@@ -151,16 +151,36 @@ final class DesktopEngine {
         }
     }
 
-    func typeText(_ text: String) throws {
+    func typeText(_ text: String) async throws {
         let pb = NSPasteboard.general
-        let prev = pb.string(forType: .string)
+        let savedItems: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).compactMap { item in
+            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+            for t in item.types {
+                if let d = item.data(forType: t) { dict[t] = d }
+            }
+            return dict.isEmpty ? nil : dict
+        }
+
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data(), forType: transient)
+        item.setData(Data(), forType: concealed)
         pb.clearContents()
-        pb.setString(text, forType: .string)
+        pb.writeObjects([item])
+
         try sendKey("cmd+v")
-        Thread.sleep(forTimeInterval: 0.05)
-        if let prev {
+        try await Task.sleep(for: .milliseconds(120))
+
+        if !savedItems.isEmpty {
             pb.clearContents()
-            pb.setString(prev, forType: .string)
+            let restored: [NSPasteboardItem] = savedItems.map { dict in
+                let ni = NSPasteboardItem()
+                for (t, d) in dict { ni.setData(d, forType: t) }
+                return ni
+            }
+            pb.writeObjects(restored)
         }
     }
 
@@ -202,7 +222,9 @@ final class DesktopEngine {
             guard let display = content.displays.first else {
                 throw NSError(domain: "mac-pilot", code: 5, userInfo: [NSLocalizedDescriptionKey: "No active display found"])
             }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            let myPid = ProcessInfo.processInfo.processIdentifier
+            let ownWins = content.windows.filter { $0.owningApplication?.processID == myPid }
+            filter = SCContentFilter(display: display, excludingWindows: ownWins)
             if let region, region.count == 4 {
                 var rx = region[0], ry = region[1], rw = region[2], rh = region[3]
                 if space != "logical" {
@@ -316,13 +338,13 @@ final class DesktopEngine {
                 throw NSError(domain: "mac-pilot", code: 12, userInfo: [NSLocalizedDescriptionKey: "'text' is required"])
             }
             let clear = (args["clear"] as? Bool) ?? false
-            let res = try ax.typeRef(ref, text: text, clear: clear) { txt, pt in
+            let res = try await ax.typeRef(ref, text: text, clear: clear) { txt, pt in
                 if let pt {
                     self.hud.show(logicalPoint: pt, allowOverlay: allowOverlay)
                     self.click(pt, button: "left", clicks: 1)
                 }
                 if clear { try self.sendKey("cmd+a") }
-                try self.typeText(txt)
+                try await self.typeText(txt)
             }
             let txt = (try? String(data: JSONSerialization.data(withJSONObject: res), encoding: .utf8)) ?? "ok"
             return (txt, nil, false, res)
@@ -364,6 +386,13 @@ final class DesktopEngine {
             proc.arguments = ["-a", app]
             try proc.run()
             proc.waitUntilExit()
+            if proc.terminationStatus != 0 {
+                throw NSError(
+                    domain: "mac-pilot",
+                    code: 8,
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to focus app '\(app)' (exit \(proc.terminationStatus))"]
+                )
+            }
             hud.show(allowOverlay: allowOverlay)
             return ("focused \(app)", nil, true, [:])
 
@@ -415,7 +444,7 @@ final class DesktopEngine {
             guard let txt = args["text"] as? String else {
                 throw NSError(domain: "mac-pilot", code: 12, userInfo: [NSLocalizedDescriptionKey: "'text' is required"])
             }
-            try typeText(txt)
+            try await typeText(txt)
             return ("typed \(txt.count) chars", nil, true, [:])
 
         case "key":
@@ -487,51 +516,79 @@ func writeJSONLine(_ obj: [String: Any]) {
     }
 }
 
-@main
-struct Main {
-    static func main() async {
-        await MainActor.run {
-            let app = NSApplication.shared
-            app.setActivationPolicy(.accessory)
-        }
-        let engine = DesktopEngine()
-        let args = CommandLine.arguments
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let engine = DesktopEngine()
+    let isStdio: Bool
+    let oneShotData: Data?
 
-        if args.contains("--stdio") {
-            let stream = AsyncStream<String> { continuation in
-                let t = Thread {
-                    while let line = readLine() {
-                        continuation.yield(line)
+    init(isStdio: Bool, oneShotData: Data?) {
+        self.isStdio = isStdio
+        self.oneShotData = oneShotData
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if isStdio {
+            let eng = engine
+            let t = Thread {
+                while let line = readLine() {
+                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty { continue }
+                    guard let data = trimmed.data(using: .utf8) else { continue }
+                    Task { @MainActor in
+                        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                            writeJSONLine(["ok": false, "error": "Invalid JSON"])
+                            return
+                        }
+                        let id = obj["id"]
+                        let payload = (obj["args"] as? [String: Any]) ?? obj
+                        var resp = await eng.handle(payload)
+                        if let id { resp["id"] = id }
+                        writeJSONLine(resp)
                     }
-                    continuation.finish()
                 }
-                t.start()
+                DispatchQueue.main.async {
+                    NSApp.terminate(nil)
+                }
             }
-            for await line in stream {
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.isEmpty { continue }
-                guard let data = trimmed.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    writeJSONLine(["ok": false, "error": "Invalid JSON"])
-                    continue
+            t.start()
+        } else if let data = oneShotData {
+            let eng = engine
+            Task { @MainActor in
+                guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    writeJSONLine(["ok": false, "error": "Invalid JSON argument"])
+                    exit(1)
                 }
-                let id = obj["id"]
-                let payload = (obj["args"] as? [String: Any]) ?? obj
-                var resp = await engine.handle(payload)
-                if let id { resp["id"] = id }
+                let resp = await eng.handle(obj)
                 writeJSONLine(resp)
+                exit((resp["ok"] as? Bool) == true ? 0 : 1)
             }
-            return
+        }
+    }
+}
+
+@main
+@MainActor
+struct Main {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let args = CommandLine.arguments
+        let isStdio = args.contains("--stdio")
+        var oneShotData: Data? = nil
+
+        if !isStdio {
+            let jsonArg = args.dropFirst().first ?? "{\"action\":\"cursor_position\"}"
+            guard let data = jsonArg.data(using: .utf8),
+                  (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) != nil else {
+                writeJSONLine(["ok": false, "error": "Invalid JSON argument"])
+                exit(1)
+            }
+            oneShotData = data
         }
 
-        let jsonArg = args.dropFirst().first ?? "{\"action\":\"cursor_position\"}"
-        guard let data = jsonArg.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            writeJSONLine(["ok": false, "error": "Invalid JSON argument"])
-            exit(1)
-        }
-        let resp = await engine.handle(obj)
-        writeJSONLine(resp)
-        if (resp["ok"] as? Bool) != true { exit(1) }
+        let delegate = AppDelegate(isStdio: isStdio, oneShotData: oneShotData)
+        app.delegate = delegate
+        app.run()
     }
 }

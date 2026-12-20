@@ -1,16 +1,17 @@
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 export const DEFAULT_PORT = Number(
   process.env.MAC_PILOT_PORT || process.env.AGY_CHROME_BRIDGE_PORT || 19222
 );
 
-export const PROJECT_ROOT = "/Users/zysuccess/Documents/Project/mac-pilot";
+export const PROJECT_ROOT = resolve(import.meta.dir, "../..");
 export const APP_BUNDLE_PATH = `${PROJECT_ROOT}/dist/MacPilot.app`;
 export const APP_BUNDLE_BIN = `${APP_BUNDLE_PATH}/Contents/MacOS/mac-pilot-desktop`;
 export const RAW_DESKTOP_BIN = `${PROJECT_ROOT}/packages/desktop-swift/.build/release/mac-pilot-desktop`;
 export const DESKTOP_BIN = existsSync(APP_BUNDLE_BIN) ? APP_BUNDLE_BIN : RAW_DESKTOP_BIN;
 export const EXTENSION_DIR = `${PROJECT_ROOT}/packages/chrome-extension`;
-export const LEGACY_EXTENSION_DIR = "/Users/zysuccess/Documents/Project/agy-chrome-bridge/extension";
+export const LEGACY_EXTENSION_DIR = process.env.MAC_PILOT_LEGACY_EXTENSION_DIR || "";
 
 export interface HealthResponse {
   ok: boolean;

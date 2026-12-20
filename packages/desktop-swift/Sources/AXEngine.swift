@@ -158,7 +158,9 @@ final class AXEngine {
         var sizeVal: AnyObject?
         guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posVal) == .success,
               AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeVal) == .success,
-              let pv = posVal, let sv = sizeVal else { return nil }
+              let pv = posVal, let sv = sizeVal,
+              CFGetTypeID(pv) == AXValueGetTypeID(),
+              CFGetTypeID(sv) == AXValueGetTypeID() else { return nil }
         var pt = CGPoint.zero
         var sz = CGSize.zero
         guard AXValueGetValue(pv as! AXValue, .cgPoint, &pt),
@@ -245,7 +247,9 @@ final class AXEngine {
 
         // Start from focused window or all windows of the app
         var winVal: AnyObject?
-        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winVal) == .success, let fw = winVal {
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
+           let fw = winVal,
+           CFGetTypeID(fw) == AXUIElementGetTypeID() {
             walk(fw as! AXUIElement, depth: 0)
         } else {
             walk(appEl, depth: 0)
@@ -289,12 +293,13 @@ final class AXEngine {
         throw NSError(domain: "mac-pilot", code: 23, userInfo: [NSLocalizedDescriptionKey: "Failed to press ref '\(ref)' (AXError \(err.rawValue))"])
     }
 
-    func typeRef(_ ref: String, text: String, clear: Bool, fallbackType: (String, CGPoint?) throws -> Void) throws -> [String: Any] {
+    func typeRef(_ ref: String, text: String, clear: Bool, fallbackType: (String, CGPoint?) async throws -> Void) async throws -> [String: Any] {
         guard let entry = refs[ref] else {
             throw NSError(domain: "mac-pilot", code: 22, userInfo: [NSLocalizedDescriptionKey: "Unknown desktop ref '\(ref)'. Call snapshot first."])
         }
         let focusErr = AXUIElementSetAttributeValue(entry.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        let valErr = AXUIElementSetAttributeValue(entry.element, kAXValueAttribute as CFString, text as CFTypeRef)
+        let nextVal = clear ? text : ((axString(entry.element, kAXValueAttribute as CFString) ?? "") + text)
+        let valErr = AXUIElementSetAttributeValue(entry.element, kAXValueAttribute as CFString, nextVal as CFTypeRef)
         if valErr == .success {
             return [
                 "ref": ref,
@@ -304,7 +309,7 @@ final class AXEngine {
             ]
         }
         let pt = (entry.bounds ?? axBounds(entry.element)).map { CGPoint(x: $0.midX, y: $0.midY) }
-        try fallbackType(text, pt)
+        try await fallbackType(text, pt)
         return [
             "ref": ref,
             "mode": "cgevent_fallback",

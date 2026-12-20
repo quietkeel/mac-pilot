@@ -3,7 +3,7 @@ import { DEFAULT_PORT, PROJECT_ROOT, type HealthResponse } from "./protocol.ts";
 import { getOrCreateToken } from "./token.ts";
 
 const DAEMON_ENTRY = `${PROJECT_ROOT}/packages/daemon/server.ts`;
-const BUN_BIN = "/Users/zysuccess/.bun/bin/bun";
+const BUN_BIN = process.env.BUN_BIN || process.execPath || "bun";
 
 export function getBridgeBase(port = DEFAULT_PORT): string {
   return `http://127.0.0.1:${port}`;
@@ -56,7 +56,13 @@ export async function callDaemon<T = any>(
     body: JSON.stringify({ method, params, timeoutMs }),
     signal: AbortSignal.timeout(timeoutMs + 2000),
   });
-  const data = (await res.json()) as { ok?: boolean; result?: T; error?: string };
+  const text = await res.text();
+  let data: { ok?: boolean; result?: T; error?: string };
+  try {
+    data = JSON.parse(text) as { ok?: boolean; result?: T; error?: string };
+  } catch {
+    throw new Error(`Daemon HTTP ${res.status}: ${text.slice(0, 200)}`);
+  }
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `Daemon HTTP ${res.status}`);
   }

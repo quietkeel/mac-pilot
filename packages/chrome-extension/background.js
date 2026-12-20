@@ -35,7 +35,7 @@ async function savePrivacyConfig(patch) {
   updateToolbarBadge();
 }
 
-loadPrivacyConfig();
+const privacyReady = loadPrivacyConfig();
 
 let ws = null;
 let reconnectTimer = null;
@@ -84,6 +84,9 @@ function isBlockedUrl(urlStr) {
     return "Protected browser internal page";
   }
   if (!privacyConfig.privacyEnabled) return false;
+  if (low.startsWith("file://")) {
+    return "Blocked by privacy shield (local file://)";
+  }
   let host = "";
   try {
     host = new URL(urlStr).hostname.toLowerCase();
@@ -94,8 +97,8 @@ function isBlockedUrl(urlStr) {
     const p = String(pat).trim().toLowerCase();
     if (!p) continue;
     if (p.startsWith("*")) {
-      const suffix = p.slice(1);
-      if (host === suffix.replace(/^\./, "") || host.endsWith(suffix)) {
+      const base = p.replace(/^\*\.?/, "");
+      if (base && (host === base || host.endsWith("." + base))) {
         return `Blocked by privacy shield (${pat})`;
       }
     } else if (host === p) {
@@ -106,6 +109,7 @@ function isBlockedUrl(urlStr) {
 }
 
 async function assertUrlAllowed(urlStr) {
+  await privacyReady;
   const reason = isBlockedUrl(urlStr);
   if (reason) throw new Error(reason);
 }
@@ -213,8 +217,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   });
 
   if (msg?.type === "get_status") {
-    sendResponse(statusPayload());
-    return false;
+    privacyReady.then(() => sendResponse(statusPayload()));
+    return true;
   }
   if (msg?.type === "reconnect") {
     forceReconnect();
@@ -671,7 +675,7 @@ async function updateOverlay(tabId, opts = {}) {
           let timer = null;
           let pressTimer = null;
           api = {
-            host, shadow, edge, cursor, badge, pill,
+            host, edge, cursor, badge, pill,
             lastX: window.innerWidth / 2,
             lastY: window.innerHeight / 2,
             show(opts) {
@@ -789,23 +793,52 @@ async function handleScreenshot(params) {
   const tabId = await resolveTabId(params);
   await ensureAttached(tabId);
   const quality = Math.max(20, Math.min(95, Number(params.quality ?? 60)));
-  const maskPasswords = params.maskPasswords !== false && privacyConfig.privacyEnabled;
+  const maskPasswords = privacyConfig.privacyEnabled || params.maskPasswords !== false;
+  const st = getTabState(tabId);
+
+  const blurExpr = `(() => {
+    const walk = (root) => {
+      if (!root) return;
+      root.querySelectorAll('input[type="password"], input[autocomplete*="password"], input[autocomplete*="cc-"]').forEach((el) => {
+        el.setAttribute("data-agy-orig-filter", el.style.filter || "");
+        el.setAttribute("data-agy-orig-textsec", el.style.webkitTextSecurity || "");
+        el.style.filter = "blur(8px)";
+        el.style.webkitTextSecurity = "disc";
+      });
+      root.querySelectorAll("*").forEach((el) => {
+        if (el.shadowRoot) walk(el.shadowRoot);
+      });
+      root.querySelectorAll("iframe").forEach((fr) => {
+        try { if (fr.contentDocument) walk(fr.contentDocument); } catch {}
+      });
+    };
+    walk(document);
+  })()`;
+
+  const unblurExpr = `(() => {
+    const walk = (root) => {
+      if (!root) return;
+      root.querySelectorAll('[data-agy-orig-filter]').forEach((el) => {
+        el.style.filter = el.getAttribute("data-agy-orig-filter") || "";
+        el.style.webkitTextSecurity = el.getAttribute("data-agy-orig-textsec") || "";
+        el.removeAttribute("data-agy-orig-filter");
+        el.removeAttribute("data-agy-orig-textsec");
+      });
+      root.querySelectorAll("*").forEach((el) => {
+        if (el.shadowRoot) walk(el.shadowRoot);
+      });
+      root.querySelectorAll("iframe").forEach((fr) => {
+        try { if (fr.contentDocument) walk(fr.contentDocument); } catch {}
+      });
+    };
+    walk(document);
+  })()`;
 
   if (maskPasswords) {
-    try {
-      await evalTab(
-        tabId,
-        `(() => {
-          const els = document.querySelectorAll('input[type="password"], input[autocomplete*="password"], input[autocomplete*="cc-"]');
-          els.forEach((el, i) => {
-            el.setAttribute("data-agy-orig-filter", el.style.filter || "");
-            el.setAttribute("data-agy-orig-textsec", el.style.webkitTextSecurity || "");
-            el.style.filter = "blur(8px)";
-            el.style.webkitTextSecurity = "disc";
-          });
-        })()`
-      );
-    } catch {}
+    try { await evalTab(tabId, blurExpr); } catch {}
+    for (const sessionId of st.childSessions.keys()) {
+      try { await cdp(tabId, "Runtime.evaluate", { expression: blurExpr, returnByValue: true }, sessionId); } catch {}
+    }
   }
 
   let shot;
@@ -817,19 +850,10 @@ async function handleScreenshot(params) {
     });
   } finally {
     if (maskPasswords) {
-      try {
-        await evalTab(
-          tabId,
-          `(() => {
-            document.querySelectorAll('[data-agy-orig-filter]').forEach((el) => {
-              el.style.filter = el.getAttribute("data-agy-orig-filter") || "";
-              el.style.webkitTextSecurity = el.getAttribute("data-agy-orig-textsec") || "";
-              el.removeAttribute("data-agy-orig-filter");
-              el.removeAttribute("data-agy-orig-textsec");
-            });
-          })()`
-        );
-      } catch {}
+      try { await evalTab(tabId, unblurExpr); } catch {}
+      for (const sessionId of st.childSessions.keys()) {
+        try { await cdp(tabId, "Runtime.evaluate", { expression: unblurExpr, returnByValue: true }, sessionId); } catch {}
+      }
     }
   }
 
@@ -883,7 +907,17 @@ async function handleClick(params) {
             this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
             const r = this.getBoundingClientRect();
             if (r.width === 0 && r.height === 0) { this.click(); return { direct: true }; }
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            let ox = 0, oy = 0;
+            try {
+              let win = this.ownerDocument && this.ownerDocument.defaultView;
+              while (win && win !== window.top && win.frameElement) {
+                const fr = win.frameElement.getBoundingClientRect();
+                ox += fr.left;
+                oy += fr.top;
+                win = win.parent;
+              }
+            } catch {}
+            return { x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2 };
           }`,
           returnByValue: true,
         },
@@ -1026,20 +1060,27 @@ async function handleKey(params) {
   }
   if (!mainPart) throw new Error(`No key specified in: ${combo}`);
 
+  const isDigit = /^[0-9]$/.test(mainPart);
   const def = KEY_DEFS[mainPart.toLowerCase()] || {
     key: mainPart,
-    code: mainPart.length === 1 ? `Key${mainPart.toUpperCase()}` : mainPart,
+    code: isDigit ? `Digit${mainPart}` : mainPart.length === 1 ? `Key${mainPart.toUpperCase()}` : mainPart,
     keyCode: mainPart.length === 1 ? mainPart.toUpperCase().charCodeAt(0) : 0,
   };
 
-  await cdp(tabId, "Input.dispatchKeyEvent", {
-    type: "rawKeyDown",
+  const downParams = {
+    type: "keyDown",
     key: def.key,
     code: def.code,
     windowsVirtualKeyCode: def.keyCode,
     nativeVirtualKeyCode: def.keyCode,
     modifiers,
-  });
+  };
+  if ((modifiers & (1 | 2 | 4)) === 0) {
+    if (def.key === "Enter") downParams.text = "\r";
+    else if (def.key.length === 1) downParams.text = def.key;
+  }
+
+  await cdp(tabId, "Input.dispatchKeyEvent", downParams);
   await cdp(tabId, "Input.dispatchKeyEvent", {
     type: "keyUp",
     key: def.key,
@@ -1108,7 +1149,11 @@ async function handleGetDom(params) {
         if (r.width <= 0 || r.height <= 0) continue;
         const style = getComputedStyle(el);
         if (style.visibility === "hidden" || style.display === "none") continue;
-        const txt = (el.innerText || el.value || el.getAttribute("placeholder") || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 60);
+        const isSensitiveInput =
+          el.tagName === "INPUT" &&
+          (el.type === "password" || /password|cc-/i.test(el.getAttribute("autocomplete") || ""));
+        const rawVal = isSensitiveInput ? (el.value ? "••••" : "") : (el.value || "");
+        const txt = (el.innerText || rawVal || el.getAttribute("placeholder") || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 60);
         elements.push({
           tag: el.tagName.toLowerCase(),
           type: el.getAttribute("type") || undefined,
@@ -1262,6 +1307,21 @@ async function handleUploadFile(params) {
 }
 
 async function dispatch(method, params) {
+  await privacyReady;
+  if (method !== "list_tabs") {
+    if (privacyConfig.globalPaused) {
+      throw new Error("Paused by user takeover pill (click ▶ 继续 to resume)");
+    }
+    const tabScopedPauseMethods = new Set([
+      "close_tab", "navigate", "snapshot", "screenshot", "click", "type", "key", "scroll",
+      "get_dom", "read_console", "read_network", "read_network_body", "storage",
+      "emulate_viewport", "handle_dialog", "upload_file", "eval_js",
+    ]);
+    if (tabScopedPauseMethods.has(method)) {
+      const tid = await resolveTabId(params);
+      await checkNotPaused(tid);
+    }
+  }
   switch (method) {
     case "list_tabs": {
       const tabs = await chrome.tabs.query({});

@@ -1,4 +1,4 @@
-#!/Users/zysuccess/.bun/bin/bun
+#!/usr/bin/env bun
 import { basename } from "node:path";
 import { callDaemon, ensureDaemon } from "../core/client.ts";
 import { runDoctor, runInit } from "./installer.ts";
