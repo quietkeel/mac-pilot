@@ -1,0 +1,20 @@
+{
+  "name": "mac-pilot",
+  "version": "3.0.0",
+  "description": "Fast, zero-config macOS & Chrome Computer Use engine for AI coding agents (MCP + CLI + Swift 6 ScreenCaptureKit + AXUIElement + MV3 CDP Extension).",
+  "type": "module",
+  "bin": {
+    "mac-pilot": "./packages/cli/index.ts",
+    "mac-pilot-mcp": "./packages/mcp/index.ts"
+  },
+  "scripts": {
+    "build:desktop": "swift build --package-path packages/desktop-swift -c release",
+    "build:app": "bash scripts/build-app.sh",
+    "pack:extension": "bash scripts/pack-extension.sh",
+    "daemon": "bun run packages/daemon/server.ts",
+    "init": "bun run packages/cli/index.ts init",
+    "doctor": "bun run packages/cli/index.ts doctor",
+    "test": "bun test"
+  },
+  "license": "MIT"
+}

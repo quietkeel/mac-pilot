@@ -1,0 +1,309 @@
+#!/Users/zysuccess/.bun/bin/bun
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync } from "node:fs";
+import { DEFAULT_PORT, DESKTOP_BIN, EXTENSION_DIR, type SemanticActParams } from "../core/protocol.ts";
+import { getOrCreateToken } from "../core/token.ts";
+import {
+  clearActionCache,
+  countActionCache,
+  getMacro,
+  listMacros,
+  saveMacro,
+  type MacroStep,
+} from "./cache.ts";
+import { semanticAct, semanticDesktopAct } from "./semantic.ts";
+
+const PORT = DEFAULT_PORT;
+const LOCAL_TOKEN = getOrCreateToken();
+
+interface PendingCall {
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+let extWs: { send: (data: string) => number; close: () => void } | null = null;
+let nextId = 1;
+const pendingExt = new Map<string, PendingCall>();
+
+// Macro recording state
+let recordingName: string | null = null;
+let recordedSteps: MacroStep[] = [];
+const RECORDABLE_METHODS = new Set([
+  "navigate", "act", "click", "type", "key", "scroll", "wait",
+  "desktop.act", "desktop.click_ref", "desktop.type_ref", "desktop.focus_app",
+  "desktop.left_click", "desktop.type", "desktop.key", "desktop.cursor_position",
+]);
+
+// Persistent Swift desktop engine (--stdio)
+let desktopProc: ChildProcessWithoutNullStreams | null = null;
+let desktopBuf = "";
+let desktopNextId = 1;
+const pendingDesktop = new Map<string, PendingCall>();
+
+function ensureDesktopProc(): ChildProcessWithoutNullStreams {
+  if (desktopProc && !desktopProc.killed && desktopProc.exitCode === null) {
+    return desktopProc;
+  }
+  if (!existsSync(DESKTOP_BIN)) {
+    throw new Error(`Swift desktop binary not found at ${DESKTOP_BIN}. Run 'bun run build:desktop'.`);
+  }
+  const child = spawn(DESKTOP_BIN, ["--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
+  desktopProc = child;
+  desktopBuf = "";
+
+  child.stdout.on("data", (chunk: Buffer) => {
+    desktopBuf += chunk.toString("utf8");
+    let idx: number;
+    while ((idx = desktopBuf.indexOf("\n")) !== -1) {
+      const line = desktopBuf.slice(0, idx).trim();
+      desktopBuf = desktopBuf.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line) as { id?: string; ok?: boolean; error?: string; [k: string]: unknown };
+        const id = msg.id != null ? String(msg.id) : "";
+        if (!id || !pendingDesktop.has(id)) continue;
+        const entry = pendingDesktop.get(id)!;
+        pendingDesktop.delete(id);
+        clearTimeout(entry.timer);
+        if (msg.ok) entry.resolve(msg);
+        else entry.reject(new Error(msg.error || "Desktop engine error"));
+      } catch {}
+    }
+  });
+
+  child.on("exit", () => {
+    if (desktopProc === child) desktopProc = null;
+    for (const [id, p] of pendingDesktop) {
+      clearTimeout(p.timer);
+      p.reject(new Error("Desktop engine exited unexpectedly"));
+      pendingDesktop.delete(id);
+    }
+  });
+
+  return child;
+}
+
+async function callDesktop(args: Record<string, unknown>, timeoutMs = 20000): Promise<unknown> {
+  const child = ensureDesktopProc();
+  const id = String(desktopNextId++);
+  return await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingDesktop.delete(id);
+      reject(new Error(`Desktop action '${args.action}' timed out`));
+    }, timeoutMs);
+    pendingDesktop.set(id, { resolve, reject, timer });
+    child.stdin.write(JSON.stringify({ id, args }) + "\n");
+  });
+}
+
+async function callExt(method: string, params: Record<string, unknown>, timeoutMs = 25000): Promise<any> {
+  if (!extWs) {
+    throw new Error(
+      `Chrome 扩展未连接。请在 Chrome 打开 chrome://extensions → 开启开发者模式 → 加载 ${EXTENSION_DIR}`
+    );
+  }
+  const id = String(nextId++);
+  const resultPromise = new Promise<unknown>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingExt.delete(id);
+      reject(new Error(`RPC '${method}' timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    pendingExt.set(id, { resolve, reject, timer });
+  });
+  try {
+    extWs.send(JSON.stringify({ id, method, params }));
+  } catch (err) {
+    const entry = pendingExt.get(id);
+    if (entry) {
+      clearTimeout(entry.timer);
+      pendingExt.delete(id);
+    }
+    throw new Error(`Failed to send to extension: ${err}`);
+  }
+  return await resultPromise;
+}
+
+function jsonResp(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function rejectAllPendingExt(reason: string) {
+  for (const [id, p] of pendingExt) {
+    clearTimeout(p.timer);
+    p.reject(new Error(reason));
+    pendingExt.delete(id);
+  }
+}
+
+function isAllowedWsRequest(req: Request, url: URL): boolean {
+  const origin = req.headers.get("origin") || "";
+  const queryToken = url.searchParams.get("token") || "";
+  if (queryToken && queryToken === LOCAL_TOKEN) return true;
+  if (origin.startsWith("chrome-extension://")) return true;
+  return false;
+}
+
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT,
+  fetch(req, server) {
+    const url = new URL(req.url);
+
+    if (url.pathname === "/ext") {
+      if (!isAllowedWsRequest(req, url)) {
+        return new Response("Forbidden: invalid origin or missing token", { status: 403 });
+      }
+      if (server.upgrade(req)) return;
+      return new Response("WebSocket upgrade failed", { status: 400 });
+    }
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      return jsonResp({
+        ok: true,
+        version: "3.0.0",
+        extensionConnected: extWs !== null,
+        desktopEngineReady: existsSync(DESKTOP_BIN),
+        recordingMacro: recordingName,
+        cachedActions: countActionCache(),
+        pid: process.pid,
+        port: PORT,
+      });
+    }
+
+    if (req.method === "POST" && url.pathname === "/rpc") {
+      const auth = req.headers.get("authorization") || "";
+      if (auth !== `Bearer ${LOCAL_TOKEN}`) {
+        return jsonResp({ ok: false, error: "Unauthorized: invalid or missing Bearer token" }, 401);
+      }
+      return handleRpc(req);
+    }
+
+    return jsonResp({ ok: false, error: "Not found" }, 404);
+  },
+  websocket: {
+    open(ws) {
+      if (extWs && extWs !== ws) {
+        try { extWs.close(); } catch {}
+      }
+      extWs = ws;
+    },
+    message(ws, message) {
+      if (ws !== extWs) return;
+      const text = typeof message === "string" ? message : new TextDecoder().decode(message);
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        return;
+      }
+      if (msg.type === "ping") {
+        try { ws.send(JSON.stringify({ type: "pong" })); } catch {}
+        return;
+      }
+      const id = msg.id != null ? String(msg.id) : "";
+      if (!id || !pendingExt.has(id)) return;
+      const entry = pendingExt.get(id)!;
+      pendingExt.delete(id);
+      clearTimeout(entry.timer);
+      if (msg.ok) entry.resolve(msg.result);
+      else entry.reject(new Error(String(msg.error || "Extension RPC error")));
+    },
+    close(ws) {
+      if (ws === extWs) {
+        extWs = null;
+        rejectAllPendingExt("Chrome 扩展已断开连接");
+      }
+    },
+  },
+});
+
+async function executeAnyMethod(method: string, params: Record<string, unknown>, timeoutMs: number) {
+  if (method.startsWith("desktop.")) {
+    const action = method.slice("desktop.".length);
+    if (action === "act") {
+      return await semanticDesktopAct((a) => callDesktop(a, timeoutMs), params);
+    }
+    return await callDesktop({ ...params, action }, timeoutMs);
+  }
+  if (!extWs) {
+    throw new Error(
+      `Chrome 扩展未连接。请在 Chrome 打开 chrome://extensions → 开启开发者模式 → 加载 ${EXTENSION_DIR}`
+    );
+  }
+  if (method === "act") {
+    return await semanticAct((m, p) => callExt(m, p, timeoutMs), params as unknown as SemanticActParams);
+  }
+  return await callExt(method, params, timeoutMs);
+}
+
+async function handleRpc(req: Request): Promise<Response> {
+  let body: { method?: string; params?: Record<string, unknown>; timeoutMs?: number };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return jsonResp({ ok: false, error: "Invalid JSON body" }, 400);
+  }
+
+  const method = body?.method;
+  if (!method) return jsonResp({ ok: false, error: "Missing 'method'" }, 400);
+  const params = body.params || {};
+  const timeoutMs = Math.max(1000, Math.min(60000, Number(body.timeoutMs || 25000)));
+
+  try {
+    if (method === "cache_clear") {
+      return jsonResp({ ok: true, result: { cleared: clearActionCache() } });
+    }
+
+    if (method === "macro_start") {
+      const name = String(params.name || "").trim();
+      if (!name) throw new Error("'name' is required for macro_start");
+      recordingName = name;
+      recordedSteps = [];
+      return jsonResp({ ok: true, result: { recording: recordingName } });
+    }
+
+    if (method === "macro_stop") {
+      if (!recordingName) throw new Error("No macro recording in progress");
+      const rec = saveMacro(recordingName, recordedSteps);
+      const finishedName = recordingName;
+      recordingName = null;
+      recordedSteps = [];
+      return jsonResp({ ok: true, result: { saved: finishedName, stepCount: rec.steps.length } });
+    }
+
+    if (method === "macro_list") {
+      return jsonResp({ ok: true, result: { macros: listMacros() } });
+    }
+
+    if (method === "macro_replay") {
+      const name = String(params.name || "").trim();
+      if (!name) throw new Error("'name' is required for macro_replay");
+      const rec = getMacro(name);
+      if (!rec) throw new Error(`Macro not found: ${name}`);
+      const results = [];
+      for (let i = 0; i < rec.steps.length; i++) {
+        const step = rec.steps[i];
+        const stepParams = { ...step.params };
+        if (typeof params.tabId === "number" && !step.method.startsWith("desktop.")) {
+          stepParams.tabId = params.tabId;
+        }
+        const r = await executeAnyMethod(step.method, stepParams, timeoutMs);
+        results.push({ step: i + 1, method: step.method, result: r });
+      }
+      return jsonResp({ ok: true, result: { replayed: name, steps: results } });
+    }
+
+    const result = await executeAnyMethod(method, params, timeoutMs);
+    if (recordingName && RECORDABLE_METHODS.has(method)) {
+      const { tabId: _omitTabId, ...rest } = params;
+      recordedSteps.push({ method, params: rest });
+    }
+    return jsonResp({ ok: true, result });
+  } catch (err) {
+    return jsonResp({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+}
