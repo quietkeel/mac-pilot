@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Chrome-MV3%20CDP-4285F4?style=flat-square&logo=googlechrome&logoColor=white" alt="Chrome MV3" />
   <img src="https://img.shields.io/badge/Protocol-MCP%20%2B%20CLI-7C3AED?style=flat-square" alt="MCP + CLI" />
   <img src="https://img.shields.io/badge/Agents-20%20Clients-16A34A?style=flat-square" alt="20 Agents" />
-  <img src="https://img.shields.io/github/actions/workflow/status/zhuyu99/mac-pilot/ci.yml?style=flat-square&label=CI" alt="CI" />
+  <img src="https://img.shields.io/github/actions/workflow/status/quietkeel/mac-pilot/ci.yml?style=flat-square&label=CI" alt="CI" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT" />
 </p>
 
@@ -141,7 +141,7 @@ flowchart LR
 ### 1. 编译原生 Swift 6 引擎并自动安装
 
 ```bash
-git clone https://github.com/zhuyu99/mac-pilot.git
+git clone https://github.com/quietkeel/mac-pilot.git
 cd mac-pilot
 
 bun run build:app        # 编译 Swift 6 引擎并打包签名 dist/MacPilot.app

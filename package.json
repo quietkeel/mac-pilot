@@ -16,15 +16,15 @@
     "doctor": "bun run packages/cli/index.ts doctor",
     "test": "bun test"
   },
-  "author": "zhuyu99",
+  "author": "quietkeel",
   "license": "MIT",
-  "homepage": "https://github.com/zhuyu99/mac-pilot#readme",
+  "homepage": "https://github.com/quietkeel/mac-pilot#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zhuyu99/mac-pilot.git"
+    "url": "git+https://github.com/quietkeel/mac-pilot.git"
   },
   "bugs": {
-    "url": "https://github.com/zhuyu99/mac-pilot/issues"
+    "url": "https://github.com/quietkeel/mac-pilot/issues"
   },
   "keywords": [
     "mcp",

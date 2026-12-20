@@ -12,7 +12,7 @@ Thank you for helping improve **mac-pilot**!
 ## Local Development
 
 ```bash
-git clone https://github.com/zhuyu99/mac-pilot.git
+git clone https://github.com/quietkeel/mac-pilot.git
 cd mac-pilot
 
 # 1. Build and ad-hoc sign MacPilot.app
