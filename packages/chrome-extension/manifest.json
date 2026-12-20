@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AGY Chrome Bridge",
+  "name": "MacPilot Chrome Bridge",
   "version": "2.3.0",
-  "description": "Background CDP automation bridge for mac-pilot/AGY with privacy shield, takeover pill, OOPIF, and virtual cursor.",
+  "description": "Background CDP automation bridge for mac-pilot with privacy shield, takeover pill, OOPIF, and virtual cursor.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -15,7 +15,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "AGY Chrome Bridge",
+    "default_title": "MacPilot Chrome Bridge",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

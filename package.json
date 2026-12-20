@@ -16,5 +16,40 @@
     "doctor": "bun run packages/cli/index.ts doctor",
     "test": "bun test"
   },
-  "license": "MIT"
+  "author": "zhuyu99",
+  "license": "MIT",
+  "homepage": "https://github.com/zhuyu99/mac-pilot#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhuyu99/mac-pilot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zhuyu99/mac-pilot/issues"
+  },
+  "keywords": [
+    "mcp",
+    "computer-use",
+    "macos",
+    "chrome",
+    "cdp",
+    "accessibility",
+    "ai-agent",
+    "swift",
+    "bun"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "bun": ">=1.1.0"
+  },
+  "files": [
+    "packages",
+    "scripts",
+    "skills",
+    "assets",
+    "README.md",
+    "README_ZH.md",
+    "LICENSE"
+  ]
 }

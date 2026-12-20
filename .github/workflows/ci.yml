@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build Swift 6 MacPilot.app
+        run: bash scripts/build-app.sh
+
+      - name: Pack Chrome MV3 Extension
+        run: bash scripts/pack-extension.sh
+
+      - name: Run headless test suites
+        run: |
+          bun test \
+            tests/daemon-and-mcp.test.ts \
+            tests/extension-security.test.ts \
+            tests/v2-features.test.ts \
+            tests/installer.test.ts
