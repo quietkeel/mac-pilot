@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyClientConfig, CLI_COMPATIBLE_AGENTS } from "../packages/cli/installer.ts";
+import { applyClientConfig, CLI_COMPATIBLE_AGENTS, stripJsonc } from "../packages/cli/installer.ts";
 import { PROJECT_ROOT } from "../packages/core/protocol.ts";
 
 describe("mac-pilot Installer & Open-Source Packaging", () => {
@@ -82,12 +82,15 @@ describe("mac-pilot Installer & Open-Source Packaging", () => {
     const dir = mkdtempSync(join(tmpdir(), "mac-pilot-inst-"));
     const userBin = join(dir, "bin");
     try {
-      // 1. Standard JSONC (gemini)
+      // 1. Standard JSONC (gemini) + string-literal comma preservation
+      const rawJsonc = '// user comment\n{\n  "note": "keep, ] comma",\n  "security": { "auth": "ok", },\n}\n';
+      expect(JSON.parse(stripJsonc(rawJsonc)).note).toBe("keep, ] comma");
       const geminiPath = join(dir, "gemini.json");
-      writeFileSync(geminiPath, '// user comment\n{\n  "security": { "auth": "ok", },\n}\n');
+      writeFileSync(geminiPath, rawJsonc);
       expect(applyClientConfig({ id: "gemini", format: "json-mcpServers" }, geminiPath, userBin, false)).toBe(true);
       expect(applyClientConfig({ id: "gemini", format: "json-mcpServers" }, geminiPath, userBin, false)).toBe(true);
       const geminiObj = JSON.parse(readFileSync(geminiPath, "utf8"));
+      expect(geminiObj.note).toBe("keep, ] comma");
       expect(geminiObj.security.auth).toBe("ok");
       expect(geminiObj.mcpServers["mac-pilot-chrome"].command).toBe(`${userBin}/chrome-mcp`);
 
@@ -122,23 +125,23 @@ describe("mac-pilot Installer & Open-Source Packaging", () => {
       expect(tomlText.match(/\[mcp_servers\.mac-pilot-chrome\]/g)?.length).toBe(1);
       expect(tomlText).toContain(`command = "${userBin}/computer-mcp"`);
 
-      // 6. Goose YAML & Minimax YAML with empty `{}` - idempotent & no duplicate key
+      // 6. Goose YAML & Minimax YAML with empty `{}` / `null` - idempotent & no duplicate key
       const goosePath = join(dir, "goose.yaml");
-      writeFileSync(goosePath, "GOOSE_MODEL: deepseek-flash\nextensions: {}\n");
+      writeFileSync(goosePath, "GOOSE_MODEL: deepseek-flash\nextensions: null # comment\n");
       expect(applyClientConfig({ id: "goose", format: "goose-yaml" }, goosePath, userBin, false)).toBe(true);
       expect(applyClientConfig({ id: "goose", format: "goose-yaml" }, goosePath, userBin, false)).toBe(true);
       const gooseText = readFileSync(goosePath, "utf8");
       expect(gooseText.match(/^extensions:/gm)?.length).toBe(1);
-      expect(gooseText).not.toContain("extensions: {}");
+      expect(gooseText).not.toContain("extensions: null");
       expect(gooseText.match(/mac-pilot-chrome:/g)?.length).toBe(1);
 
       const mmPath = join(dir, "minimax.yaml");
-      writeFileSync(mmPath, "logLevel: info\nmcpServers: {}\n");
+      writeFileSync(mmPath, "logLevel: info\nmcpServers: []\n");
       expect(applyClientConfig({ id: "minimax-code", format: "minimax-yaml" }, mmPath, userBin, false)).toBe(true);
       expect(applyClientConfig({ id: "minimax-code", format: "minimax-yaml" }, mmPath, userBin, false)).toBe(true);
       const mmText = readFileSync(mmPath, "utf8");
       expect(mmText.match(/^mcpServers:/gm)?.length).toBe(1);
-      expect(mmText).not.toContain("mcpServers: {}");
+      expect(mmText).not.toContain("mcpServers: []");
       expect(mmText.match(/mac-pilot-chrome:/g)?.length).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });

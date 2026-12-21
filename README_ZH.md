@@ -104,8 +104,8 @@
 </div>
 
 - **密码与敏感字段自动打码**：截图时自动对 `input[type="password"]` 及 `autocomplete*="password"` / `cc-` 字段施加高斯模糊（穿透 Light DOM、开放 Shadow DOM、同源 iframe 与 OOPIF）；`get_dom` 自动脱敏为 `••••`，且开启隐私护盾时禁止调用方传参关闭打码。
-- **敏感域名与 `file://` 拦截**：内置拦截 `chrome://`、`devtools://`、`file://` 及银行/密码管理器域名（可在扩展弹窗中自定义）。
-- **一键「⏸ 暂停接管」**：网页与 macOS 桌面均提供悬浮胶囊按钮，遇到二次验证或支付时随时暂停；暂停期间从 `dispatch()` 入口统一拦截 `eval_js`、`storage`、`navigate` 与所有交互操作，点击 `▶ 继续` 后恢复。
+- **敏感域名与 `file://` 拦截**：内置拦截 `chrome://`、`devtools://`、`file://` 及银行/密码管理器域名（可在扩展弹窗中一键开关隐私护盾）。
+- **一键「⏸ 暂停」人工接管**：网页与 macOS 桌面均提供悬浮胶囊按钮，遇到二次验证或支付时随时暂停；暂停期间从 `dispatch()` 入口统一拦截 `eval_js`、`storage`、`navigate` 与所有交互操作，点击 `▶ 继续` 后恢复。
 - **本地纵深防御**：Daemon 严格监听 `127.0.0.1:19222`；`POST /rpc` 校验 256-bit Bearer Token（`0600` 权限）；`WS /ext` 实施 Chrome 扩展 Origin 首次信任固定（TOFU，`allowed-extensions.json`），防止 CSWSH 与恶意本地扩展劫持。
 
 ---
@@ -252,7 +252,7 @@ computer-cli type "你好世界"                     # 无痕剪贴板输入
 <summary><strong>🧪 开发与测试</strong></summary>
 
 ```bash
-bun test   # 运行 6 组隔离测试（核心/Daemon/MCP、Swift 6 引擎、扩展安全、v2/v3 特性、20 客户端安装器）
+bun test   # 运行 7 组隔离测试（核心/Daemon/MCP、Swift 6 引擎、扩展安全、i18n 本地化、v2/v3 特性、20 客户端安装器）
 ```
 
 </details>

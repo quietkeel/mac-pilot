@@ -197,20 +197,56 @@ export async function semanticDesktopAct(
   saveActionCache(appKey, operation, target, match.role, match.name);
 
   if (operation === "find") {
-    return { app: snap.app, pid: snap.pid, operation, cacheHit: match.cacheHit, matched: match };
+    const out = { app: snap.app, pid: snap.pid, operation, cacheHit: match.cacheHit, matched: match };
+    return { ...out, text: JSON.stringify(out) };
   }
 
+  let res: any;
   if (operation === "type") {
     if (params.text === undefined) throw new Error("'text' is required when operation='type'");
-    const res = await callDesktop({
+    res = await callDesktop({
       action: "type_ref",
       ref: match.ref,
       text: String(params.text),
       clear: Boolean(params.clear),
     });
-    return { app: snap.app, pid: snap.pid, operation, cacheHit: match.cacheHit, matched: match, result: res };
+  } else {
+    res = await callDesktop({ action: "click_ref", ref: match.ref });
   }
 
-  const res = await callDesktop({ action: "click_ref", ref: match.ref });
-  return { app: snap.app, pid: snap.pid, operation, cacheHit: match.cacheHit, matched: match, result: res };
+  const out: Record<string, unknown> = {
+    app: snap.app,
+    pid: snap.pid,
+    operation,
+    cacheHit: match.cacheHit,
+    matched: match,
+    result: res,
+  };
+  let text = JSON.stringify(out);
+
+  if (params.snapshot_after === true) {
+    await Bun.sleep(80);
+    const afterSnap = await callDesktop({
+      action: "snapshot",
+      app: snap.app,
+      pid: snap.pid,
+      maxNodes: params.maxNodes ?? 120,
+    });
+    if (afterSnap?.tree) {
+      out.snapshot = afterSnap.tree;
+      text += `\n${afterSnap.tree}`;
+    }
+  }
+  if (params.screenshot_after === true) {
+    await Bun.sleep(80);
+    const afterShot = await callDesktop({
+      action: "screenshot",
+      app: snap.app,
+      max_width: params.max_width ?? 1024,
+    });
+    if (afterShot?.image) out.image = afterShot.image;
+  }
+
+  out.text = text;
+  return out;
 }

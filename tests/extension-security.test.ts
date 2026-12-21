@@ -7,6 +7,7 @@ import { PROJECT_ROOT } from "../packages/core/protocol.ts";
 function loadBackgroundHarness(initialStorage: Record<string, unknown> = {}) {
   const src = readFileSync(join(PROJECT_ROOT, "packages/chrome-extension/background.js"), "utf8");
   const evalCalls: string[] = [];
+  let attachCount = 0;
 
   const sandbox: any = {
     URL,
@@ -49,7 +50,7 @@ function loadBackgroundHarness(initialStorage: Record<string, unknown> = {}) {
         onRemoved: { addListener: () => {} },
       },
       debugger: {
-        attach: async () => {},
+        attach: async () => { attachCount++; },
         sendCommand: async (_target: any, method: string, params: any) => {
           if (method === "Runtime.evaluate") {
             evalCalls.push(String(params.expression || ""));
@@ -72,7 +73,7 @@ function loadBackgroundHarness(initialStorage: Record<string, unknown> = {}) {
   // Prevent auto-connect loop in test
   const patched = src.replace(/\nensureConnected\(\);\s*$/, "\n");
   vm.runInContext(patched, sandbox);
-  return { sandbox, evalCalls };
+  return { sandbox, evalCalls, getAttachCount: () => attachCount };
 }
 
 describe("Chrome Extension Security Invariants", () => {
@@ -119,5 +120,12 @@ describe("Chrome Extension Security Invariants", () => {
     expect(typeof res.snapshot).toBe("string");
     expect(res.snapshot).toContain("tabId=1");
     expect(res.screenshot).toBeNull();
+  });
+
+  test("close_tab does not attach chrome.debugger", async () => {
+    const { sandbox, getAttachCount } = loadBackgroundHarness({ privacyEnabled: true, globalPaused: false });
+    const res = await sandbox.dispatch("close_tab", { tabId: 1 });
+    expect(res.closed).toBe(1);
+    expect(getAttachCount()).toBe(0);
   });
 });

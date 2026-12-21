@@ -26,5 +26,6 @@ jobs:
           bun test \
             tests/daemon-and-mcp.test.ts \
             tests/extension-security.test.ts \
+            tests/i18n.test.ts \
             tests/v2-features.test.ts \
             tests/installer.test.ts

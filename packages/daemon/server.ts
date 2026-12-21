@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DEFAULT_PORT, DESKTOP_BIN, EXTENSION_DIR, type SemanticActParams } from "../core/protocol.ts";
@@ -124,7 +125,13 @@ async function callDesktop(args: Record<string, unknown>, timeoutMs = 20000): Pr
       reject(new Error(`Desktop action '${args.action}' timed out`));
     }, timeoutMs);
     pendingDesktop.set(id, { resolve, reject, timer });
-    child.stdin.write(JSON.stringify({ id, args }) + "\n");
+    try {
+      child.stdin.write(JSON.stringify({ id, args }) + "\n");
+    } catch (err) {
+      clearTimeout(timer);
+      pendingDesktop.delete(id);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 
@@ -158,6 +165,14 @@ function jsonResp(body: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json; charset=utf-8" },
   });
+}
+
+function isValidBearer(auth: string): boolean {
+  const expected = `Bearer ${LOCAL_TOKEN}`;
+  const a = Buffer.from(auth, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }
 
 function rejectAllPendingExt(reason: string) {
@@ -236,7 +251,7 @@ Bun.serve<{ origin: string }>({
 
     if (req.method === "POST" && url.pathname === "/rpc") {
       const auth = req.headers.get("authorization") || "";
-      if (auth !== `Bearer ${LOCAL_TOKEN}`) {
+      if (!isValidBearer(auth)) {
         return jsonResp({ ok: false, error: "Unauthorized: invalid or missing Bearer token" }, 401);
       }
       return handleRpc(req);
@@ -345,13 +360,16 @@ async function handleRpc(req: Request): Promise<Response> {
       const rec = getMacro(name);
       if (!rec) throw new Error(`Macro not found: ${name}`);
       const results = [];
+      const deadline = Date.now() + timeoutMs;
       for (let i = 0; i < rec.steps.length; i++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error(`Macro '${name}' timed out at step ${i + 1}`);
         const step = rec.steps[i];
         const stepParams = { ...step.params };
         if (typeof params.tabId === "number" && !step.method.startsWith("desktop.")) {
           stepParams.tabId = params.tabId;
         }
-        const r = await executeAnyMethod(step.method, stepParams, timeoutMs);
+        const r = await executeAnyMethod(step.method, stepParams, Math.max(1000, remaining));
         results.push({ step: i + 1, method: step.method, result: r });
       }
       return jsonResp({ ok: true, result: { replayed: name, steps: results } });

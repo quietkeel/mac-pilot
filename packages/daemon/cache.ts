@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getConfigDir } from "../core/token.ts";
 
@@ -21,8 +22,9 @@ export interface MacroRecord {
 }
 
 const MAX_CACHE_ENTRIES = 500;
-let cachedActionCount: number | null = null;
+let actionCacheMem: Record<string, CachedActionEntry> | null = null;
 let cachedConfigDir: string | null = null;
+let flushPromise: Promise<void> = Promise.resolve();
 
 function actionCachePath(): string {
   return join(getConfigDir(), "action-cache.json");
@@ -49,6 +51,28 @@ function writeJsonMap<T>(path: string, data: Record<string, T>) {
   renameSync(tmp, path);
 }
 
+function queueAsyncActionCacheWrite(path: string, snapshot: Record<string, CachedActionEntry>) {
+  const payload = JSON.stringify(snapshot, null, 2) + "\n";
+  flushPromise = flushPromise
+    .then(async () => {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      const tmp = `${path}.tmp.${process.pid}.${Date.now()}`;
+      await writeFile(tmp, payload, { mode: 0o600 });
+      await rename(tmp, path);
+    })
+    .catch(() => {});
+}
+
+function getActionCacheMap(): Record<string, CachedActionEntry> {
+  const dir = getConfigDir();
+  if (actionCacheMem !== null && cachedConfigDir === dir) {
+    return actionCacheMem;
+  }
+  cachedConfigDir = dir;
+  actionCacheMem = readJsonMap<CachedActionEntry>(actionCachePath());
+  return actionCacheMem;
+}
+
 export function makeActionCacheKey(pageUrl: string, operation: string, target: string): string {
   let scope = "unknown";
   try {
@@ -61,13 +85,12 @@ export function makeActionCacheKey(pageUrl: string, operation: string, target: s
 }
 
 export function lookupActionCache(pageUrl: string, operation: string, target: string): CachedActionEntry | null {
-  const map = readJsonMap<CachedActionEntry>(actionCachePath());
+  const map = getActionCacheMap();
   return map[makeActionCacheKey(pageUrl, operation, target)] || null;
 }
 
 export function saveActionCache(pageUrl: string, operation: string, target: string, role: string, name: string) {
-  const path = actionCachePath();
-  const map = readJsonMap<CachedActionEntry>(path);
+  const map = getActionCacheMap();
   const key = makeActionCacheKey(pageUrl, operation, target);
   const prev = map[key];
   map[key] = {
@@ -83,27 +106,18 @@ export function saveActionCache(pageUrl: string, operation: string, target: stri
       delete map[k];
     }
   }
-  writeJsonMap(path, map);
-  cachedConfigDir = getConfigDir();
-  cachedActionCount = Object.keys(map).length;
+  queueAsyncActionCacheWrite(actionCachePath(), { ...map });
 }
 
 export function countActionCache(): number {
-  const dir = getConfigDir();
-  if (cachedActionCount !== null && cachedConfigDir === dir) {
-    return cachedActionCount;
-  }
-  cachedConfigDir = dir;
-  cachedActionCount = Object.keys(readJsonMap<CachedActionEntry>(actionCachePath())).length;
-  return cachedActionCount;
+  return Object.keys(getActionCacheMap()).length;
 }
 
 export function clearActionCache(): number {
-  const path = actionCachePath();
-  const count = Object.keys(readJsonMap<CachedActionEntry>(path)).length;
-  writeJsonMap(path, {});
-  cachedConfigDir = getConfigDir();
-  cachedActionCount = 0;
+  const map = getActionCacheMap();
+  const count = Object.keys(map).length;
+  actionCacheMem = {};
+  writeJsonMap(actionCachePath(), {});
   return count;
 }
 

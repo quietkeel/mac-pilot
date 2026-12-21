@@ -11,7 +11,7 @@ export const CHROME_TOOL_DEF = {
   description:
     "Background Chrome automation via CDP extension (reuses your real Chrome logins/cookies, NEVER steals mouse cursor or window focus). " +
     "Prefer action='act' for semantic targeting (e.g. target='Login', operation='click') or action='snapshot' for compact Accessibility refs (ref=e5, piercing Shadow DOM & iframes). " +
-    "Use action='batch' to chain steps in one round-trip, open_tab opens in a purple 'AGY' tab group, close_group cleans up.",
+    "Use action='batch' to chain steps in one round-trip, open_tab opens in a purple 'MacPilot' tab group, close_group cleans up.",
   inputSchema: {
     type: "object",
     properties: {
@@ -54,7 +54,7 @@ export const CHROME_TOOL_DEF = {
       operation: { type: "string", enum: ["click", "type", "find"], description: "Operation for action='act'." },
       url: { type: "string", description: "URL for open_tab or navigate." },
       activate: { type: "boolean", description: "Bring tab to front on open_tab (default false)." },
-      group: { type: "boolean", description: "Put new tab in 'AGY' tab group (default true)." },
+      group: { type: "boolean", description: "Put new tab in 'MacPilot' tab group (default true)." },
       ref: { type: "string", description: "Element ref from snapshot (e.g. 'e5') for click, type, or upload_file." },
       selector: { type: "string", description: "CSS selector fallback." },
       coordinate: {

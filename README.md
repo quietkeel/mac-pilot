@@ -104,8 +104,8 @@ Most AI computer-use tools force a painful trade-off: **either** they launch an 
 </div>
 
 - **Password & Credit Card Masking**: Automatically Gaussian-blurs `input[type="password"]` and `autocomplete*="password"`/`cc-` fields across light DOM, open Shadow DOM, same-origin iframes, and OOPIFs during screenshots, and masks `.value` as `••••` in `get_dom` (cannot be disabled by prompt-injected RPC args when Privacy Shield is enabled).
-- **Sensitive Domain & `file://` Blocklist**: Blocks `chrome://`, `devtools://`, `file://`, banking, and password manager domains out of the box (configurable in the extension popup).
-- **One-Click Human Takeover (`⏸ 暂停`)**: Floating pill HUD on both Chrome pages and macOS desktop lets you pause automation at any time (e.g., 2FA or checkout). While paused, `eval_js`, `storage`, `navigate`, clicks, and typing are all centrally blocked until you click `▶ 继续`.
+- **Sensitive Domain & `file://` Blocklist**: Blocks `chrome://`, `devtools://`, `file://`, banking, and password manager domains out of the box (Privacy Shield can be toggled on/off in the extension popup).
+- **One-Click Human Takeover (`⏸ Pause`)**: Floating pill HUD on both Chrome pages and macOS desktop lets you pause automation at any time (e.g., 2FA or checkout). While paused, `eval_js`, `storage`, `navigate`, clicks, and typing are all centrally blocked until you click `▶ Resume`.
 - **Localhost Defense-in-Depth**: `127.0.0.1:19222` only; `POST /rpc` requires a 256-bit Bearer token (`mode 0600`), and `WS /ext` enforces TOFU Chrome extension origin pinning (`allowed-extensions.json`) to prevent CSWSH and local extension hijacking.
 
 ---
@@ -252,7 +252,7 @@ computer-cli type "你好世界"                     # transient/concealed clipb
 <summary><strong>🧪 Development &amp; Testing</strong></summary>
 
 ```bash
-bun test   # runs 6 isolated suites (core, daemon/MCP, Swift 6 engine, extension security, v2/v3 features, 20-client installer)
+bun test   # runs 7 isolated suites (core, daemon/MCP, Swift 6 engine, extension security, i18n, v2/v3 features, 20-client installer)
 ```
 
 </details>

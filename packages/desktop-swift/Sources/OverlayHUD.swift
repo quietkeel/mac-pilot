@@ -8,9 +8,21 @@ private struct HUDStrings {
     let btnResume: String
 
     static func current() -> HUDStrings {
-        let envLang = ProcessInfo.processInfo.environment["MAC_PILOT_LANG"]?.lowercased()
-        let sysLang = Locale.preferredLanguages.first?.lowercased() ?? "en"
-        let isZh = envLang.map { $0.hasPrefix("zh") } ?? sysLang.hasPrefix("zh")
+        let env = ProcessInfo.processInfo.environment
+        let rawOverride = (env["MAC_PILOT_LANG"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isZh: Bool
+        if rawOverride.hasPrefix("zh") {
+            isZh = true
+        } else if rawOverride.hasPrefix("en") {
+            isZh = false
+        } else {
+            let posix = (env["LC_ALL"] ?? env["LANG"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if posix.hasPrefix("zh") {
+                isZh = true
+            } else {
+                isZh = (Locale.preferredLanguages.first?.lowercased() ?? "en").hasPrefix("zh")
+            }
+        }
         if isZh {
             return HUDStrings(
                 running: "✦ MacPilot 运行中",
@@ -66,13 +78,13 @@ final class OverlayHUD {
         }
 
         if cursorWindow == nil {
-            let cw = NSWindow(contentRect: NSRect(x: sf.midX, y: sf.midY, width: 140, height: 40), styleMask: .borderless, backing: .buffered, defer: false)
+            let cw = NSWindow(contentRect: NSRect(x: sf.midX, y: sf.midY, width: 150, height: 40), styleMask: .borderless, backing: .buffered, defer: false)
             cw.isOpaque = false
             cw.backgroundColor = .clear
             cw.ignoresMouseEvents = true
             cw.level = .statusBar
             cw.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-            let cv = NSView(frame: NSRect(x: 0, y: 0, width: 140, height: 40))
+            let cv = NSView(frame: NSRect(x: 0, y: 0, width: 150, height: 40))
             cv.wantsLayer = true
 
             // Glowing warm-amber dot + AGY pill badge
@@ -94,7 +106,7 @@ final class OverlayHUD {
             dot.borderColor = NSColor(red: 217/255, green: 119/255, blue: 87/255, alpha: 1.0).cgColor
             cv.layer?.addSublayer(dot)
 
-            let badge = NSTextField(labelWithString: "✦ AGY")
+            let badge = NSTextField(labelWithString: "✦ MacPilot")
             badge.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
             badge.textColor = .white
             badge.backgroundColor = NSColor(red: 217/255, green: 119/255, blue: 87/255, alpha: 0.95)
@@ -103,7 +115,7 @@ final class OverlayHUD {
             badge.layer?.cornerRadius = 8
             badge.layer?.masksToBounds = true
             badge.alignment = .center
-            badge.frame = NSRect(x: 26, y: 13, width: 58, height: 18)
+            badge.frame = NSRect(x: 26, y: 13, width: 74, height: 18)
             cv.addSubview(badge)
 
             cw.contentView = cv
@@ -112,7 +124,7 @@ final class OverlayHUD {
 
         if pillWindow == nil {
             let pw = NSWindow(
-                contentRect: NSRect(x: sf.maxX - 238, y: sf.minY + 24, width: 218, height: 36),
+                contentRect: NSRect(x: sf.maxX - 268, y: sf.minY + 24, width: 248, height: 36),
                 styleMask: .borderless,
                 backing: .buffered,
                 defer: false
@@ -123,7 +135,7 @@ final class OverlayHUD {
             pw.level = .statusBar
             pw.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
-            let pv = NSView(frame: NSRect(x: 0, y: 0, width: 218, height: 36))
+            let pv = NSView(frame: NSRect(x: 0, y: 0, width: 248, height: 36))
             pv.wantsLayer = true
             pv.layer?.backgroundColor = NSColor(red: 17/255, green: 24/255, blue: 39/255, alpha: 0.90).cgColor
             pv.layer?.cornerRadius = 18
@@ -133,14 +145,14 @@ final class OverlayHUD {
             let lbl = NSTextField(labelWithString: strings.running)
             lbl.font = NSFont.systemFont(ofSize: 11, weight: .medium)
             lbl.textColor = .white
-            lbl.frame = NSRect(x: 12, y: 10, width: 122, height: 16)
+            lbl.frame = NSRect(x: 12, y: 10, width: 142, height: 16)
             pv.addSubview(lbl)
             pillLabel = lbl
 
             let btn = NSButton(title: strings.btnPause, target: self, action: #selector(togglePause))
             btn.bezelStyle = .inline
             btn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-            btn.frame = NSRect(x: 136, y: 6, width: 74, height: 24)
+            btn.frame = NSRect(x: 156, y: 6, width: 82, height: 24)
             pv.addSubview(btn)
             pillButton = btn
 
@@ -154,6 +166,7 @@ final class OverlayHUD {
     }
 
     func setPaused(_ paused: Bool) {
+        if paused { ensureWindows() }
         isPaused = paused
         pillLabel?.stringValue = paused ? strings.paused : strings.running
         pillButton?.title = paused ? strings.btnResume : strings.btnPause

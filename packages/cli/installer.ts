@@ -174,12 +174,45 @@ function backupIfExists(filePath: string) {
 }
 
 export function stripJsonc(raw: string): string {
-  let out = "";
+  // First pass: strip comments while preserving string literals verbatim
+  let noComments = "";
   let inStr = false;
   let escape = false;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
     const next = raw[i + 1];
+    if (inStr) {
+      noComments += ch;
+      if (escape) escape = false;
+      else if (ch === "\\") escape = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      noComments += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < raw.length && raw[i] !== "\n") i++;
+      noComments += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    noComments += ch;
+  }
+
+  // Second pass: strip trailing commas outside string literals
+  let out = "";
+  inStr = false;
+  escape = false;
+  for (let i = 0; i < noComments.length; i++) {
+    const ch = noComments[i];
     if (inStr) {
       out += ch;
       if (escape) escape = false;
@@ -192,20 +225,16 @@ export function stripJsonc(raw: string): string {
       out += ch;
       continue;
     }
-    if (ch === "/" && next === "/") {
-      while (i < raw.length && raw[i] !== "\n") i++;
-      out += "\n";
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i++;
-      i++;
-      continue;
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < noComments.length && /\s/.test(noComments[j])) j++;
+      if (noComments[j] === "}" || noComments[j] === "]") {
+        continue;
+      }
     }
     out += ch;
   }
-  return out.replace(/,\s*([}\]])/g, "$1");
+  return out;
 }
 
 function updateJsonMcpConfig(filePath: string, entries: Record<string, unknown>, rootKey = "mcpServers", backup = true) {
@@ -260,8 +289,9 @@ function updateGooseYaml(filePath: string, userBin: string, backup = true) {
     "    args: []",
   ].join("\n");
 
-  if (/^extensions:\s*(\{\}\s*)?$/m.test(raw)) {
-    const updated = raw.replace(/^extensions:\s*(\{\}\s*)?$/m, `extensions:\n${entryBlock}`);
+  const gooseRe = /^extensions:\s*(\{\}|\[\]|null|~)?\s*(#.*)?$/m;
+  if (gooseRe.test(raw)) {
+    const updated = raw.replace(gooseRe, `extensions:\n${entryBlock}`);
     writeFileSync(filePath, updated.replace(/\s*$/, "") + "\n");
   } else {
     writeFileSync(filePath, raw.replace(/\s*$/, "") + `\nextensions:\n${entryBlock}\n`);
@@ -284,8 +314,9 @@ function updateMinimaxYaml(filePath: string, userBin: string, backup = true) {
     "    args: []",
   ].join("\n");
 
-  if (/^mcpServers:\s*(\{\}\s*)?$/m.test(raw)) {
-    const updated = raw.replace(/^mcpServers:\s*(\{\}\s*)?$/m, `mcpServers:\n${entryBlock}`);
+  const mmRe = /^mcpServers:\s*(\{\}|\[\]|null|~)?\s*(#.*)?$/m;
+  if (mmRe.test(raw)) {
+    const updated = raw.replace(mmRe, `mcpServers:\n${entryBlock}`);
     writeFileSync(filePath, updated.replace(/\s*$/, "") + "\n");
   } else {
     writeFileSync(filePath, raw.replace(/\s*$/, "") + `\nmcpServers:\n${entryBlock}\n`);
@@ -560,14 +591,22 @@ export async function runDoctor() {
 
   const agyCfg = join(home, ".gemini", "config", "mcp_config.json");
   if (existsSync(agyCfg)) {
-    const data = JSON.parse(stripJsonc(readFileSync(agyCfg, "utf8"))) as { mcpServers?: Record<string, any> };
-    const hasChrome = Boolean(data.mcpServers?.chrome && !data.mcpServers.chrome.disabled);
-    const hasComp = Boolean(data.mcpServers?.computer && !data.mcpServers.computer.disabled);
-    checks.push({
-      name: "AGY MCP Config",
-      status: hasChrome && hasComp ? "ok" : "warn",
-      detail: `chrome=${hasChrome} computer=${hasComp}`,
-    });
+    try {
+      const data = JSON.parse(stripJsonc(readFileSync(agyCfg, "utf8"))) as { mcpServers?: Record<string, any> };
+      const hasChrome = Boolean(data.mcpServers?.chrome && !data.mcpServers.chrome.disabled);
+      const hasComp = Boolean(data.mcpServers?.computer && !data.mcpServers.computer.disabled);
+      checks.push({
+        name: "AGY MCP Config",
+        status: hasChrome && hasComp ? "ok" : "warn",
+        detail: `chrome=${hasChrome} computer=${hasComp}`,
+      });
+    } catch (err) {
+      checks.push({
+        name: "AGY MCP Config",
+        status: "fail",
+        detail: `Malformed JSON in ${agyCfg}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }
 
   for (const c of checks) {

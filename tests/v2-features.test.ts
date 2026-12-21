@@ -48,9 +48,9 @@ afterAll(() => {
 });
 
 describe("mac-pilot v2.0 Features", () => {
-  test("extension manifest is v2.3.0 with storage permission", () => {
+  test("extension manifest is v3.0.0 with storage permission", () => {
     const m = JSON.parse(readFileSync(join(PROJECT_ROOT, "packages/chrome-extension/manifest.json"), "utf8"));
-    expect(m.version).toBe("2.3.0");
+    expect(m.version).toBe("3.0.0");
     expect(m.permissions).toContain("storage");
   });
 

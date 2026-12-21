@@ -60,7 +60,10 @@ export async function callDaemon<T = any>(
   let res: Response;
   try {
     res = await fetch(url, init);
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw err;
+    }
     await ensureDaemon(port);
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs + 2000) });
   }

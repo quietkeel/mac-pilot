@@ -25,7 +25,7 @@ async function runChromeCli(args: string[]) {
     console.log(`Usage: chrome-cli <command> [args] [--snap]
   status                               Check daemon & extension status
   tabs                                 List open tabs
-  open <url>                           Open URL in background AGY tab group
+  open <url>                           Open URL in background MacPilot tab group
   nav <tabId> <url>                    Navigate tab to URL
   act <tabId> <target> [click|type tx] Semantic action via AX tree
   snap [tabId]                         Get Accessibility tree with ref=eN
@@ -43,9 +43,9 @@ async function runChromeCli(args: string[]) {
   dialog <tabId> [accept|dismiss] [promptText]
   upload <tabId> <ref|sel> <file...>
   close <tabId>                        Close tab
-  close-group                          Close all tabs in AGY group
+  close-group                          Close all tabs in MacPilot group
   rpc <method> [jsonParams]            Raw RPC
-  (Tip: pass --snap on open/nav/act/click/type/key to return the updated AX tree in one call)`);
+  (Tip: pass --snap on open/nav/act/click/type/key/scroll to return the updated AX tree in one call)`);
     return;
   }
 
@@ -126,11 +126,14 @@ async function runChromeCli(args: string[]) {
       break;
     }
     case "scroll": {
-      const tabId = Number(args[1]);
+      const tabId = Number(cleanArgs[1]);
       if (!tabId) throw new Error("Usage: chrome-cli scroll <tabId> <up|down|left|right> [amount]");
-      console.log(
-        JSON.stringify(await callDaemon("scroll", { tabId, direction: args[2] || "down", amount: Number(args[3] || 400) }))
-      );
+      resObj = await callDaemon("scroll", {
+        tabId,
+        direction: cleanArgs[2] || "down",
+        amount: Number(cleanArgs[3] || 400),
+      });
+      console.log(JSON.stringify(resObj));
       break;
     }
     case "console": {

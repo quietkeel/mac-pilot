@@ -108,6 +108,11 @@ describe("mac-pilot v3.0 Desktop AX + Cross-App Macros", () => {
     expect(replayed.data.ok).toBe(true);
     expect(replayed.data.result.steps.map((s: any) => s.method)).toEqual(["act", "desktop.cursor_position"]);
 
+    // 5. Single-window screenshot with nonexistent app must fail (never fall back to full desktop)
+    const badShot = await rpc("desktop.screenshot", { app: "NoSuchAppXYZ999" });
+    expect(badShot.data.ok).toBe(false);
+    expect(badShot.data.error).toContain("No visible window found");
+
     ws.close();
   }, 15000);
 });

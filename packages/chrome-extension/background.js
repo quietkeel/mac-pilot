@@ -379,10 +379,11 @@ async function evalTab(tabId, expression, sessionId = undefined) {
   return res?.result?.value;
 }
 
-function waitForTabComplete(tabId, timeoutMs = 4000) {
+function waitForTabComplete(tabId, timeoutMs = 4000, expectNavigation = false) {
   return new Promise((resolve) => {
     let done = false;
     let poll = null;
+    let sawLoading = !expectNavigation;
     const finish = () => {
       if (done) return;
       done = true;
@@ -392,15 +393,22 @@ function waitForTabComplete(tabId, timeoutMs = 4000) {
       resolve();
     };
     const onUpdated = (id, info) => {
-      if (id === tabId && info.status === "complete") finish();
+      if (id !== tabId) return;
+      if (info.status === "loading" || info.url) sawLoading = true;
+      if (sawLoading && info.status === "complete") finish();
     };
     const timer = setTimeout(finish, timeoutMs);
+    const startMs = Date.now();
     chrome.tabs.onUpdated.addListener(onUpdated);
-    chrome.tabs.get(tabId).then((t) => {
-      if (t && t.status === "complete") finish();
-    }).catch(finish);
+    if (!expectNavigation) {
+      chrome.tabs.get(tabId).then((t) => {
+        if (t && t.status === "complete") finish();
+      }).catch(finish);
+    }
     poll = setInterval(async () => {
-      if (done || !attachedTabs.has(tabId)) return;
+      if (done) return;
+      if (!sawLoading && Date.now() - startMs >= 350) sawLoading = true;
+      if (!sawLoading || !attachedTabs.has(tabId)) return;
       try {
         const rs = await evalTab(tabId, "document.readyState");
         if (rs === "interactive" || rs === "complete") finish();
@@ -417,7 +425,7 @@ async function checkNotPaused(tabId) {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
     let pagePaused = false;
-    if (typeof tabId === "number") {
+    if (typeof tabId === "number" && attachedTabs.has(tabId)) {
       try {
         pagePaused = Boolean(await evalTab(tabId, "Boolean(window.__agyPaused)"));
       } catch {}
@@ -440,16 +448,17 @@ async function resolveTabId(params) {
 async function addToAgyGroup(tabId, windowId) {
   try {
     if (!chrome.tabGroups || !chrome.tabs.group) return;
-    const g1 = await chrome.tabGroups.query({ windowId, title: "✦ AGY" });
+    const g0 = await chrome.tabGroups.query({ windowId, title: "✦ MacPilot" });
+    const g1 = g0.length ? g0 : await chrome.tabGroups.query({ windowId, title: "✦ AGY" });
     const g2 = g1.length ? g1 : await chrome.tabGroups.query({ windowId, title: "AGY" });
     if (g2.length > 0) {
       await chrome.tabs.group({ groupId: g2[0].id, tabIds: [tabId] });
-      if (g2[0].title !== "✦ AGY") {
-        await chrome.tabGroups.update(g2[0].id, { title: "✦ AGY", color: "purple" });
+      if (g2[0].title !== "✦ MacPilot") {
+        await chrome.tabGroups.update(g2[0].id, { title: "✦ MacPilot", color: "purple" });
       }
     } else {
       const groupId = await chrome.tabs.group({ createProperties: { windowId }, tabIds: [tabId] });
-      await chrome.tabGroups.update(groupId, { title: "✦ AGY", color: "purple" });
+      await chrome.tabGroups.update(groupId, { title: "✦ MacPilot", color: "purple" });
     }
   } catch {}
 }
@@ -523,7 +532,9 @@ async function handleSnapshot(params) {
       }
       const val = node.value?.value;
       if (val !== undefined && String(val) !== "") {
-        attrs.push(`value=${JSON.stringify(String(val).slice(0, 40))}`);
+        const sensitiveField = /\b(password|passcode|card\s*number|cvv|cvc|security\s*code)\b/i.test(name);
+        const displayVal = sensitiveField ? "••••" : String(val).slice(0, 40);
+        attrs.push(`value=${JSON.stringify(displayVal)}`);
       }
       for (const flag of ["disabled", "checked", "expanded", "selected", "focused", "required"]) {
         const fv = getAxProp(node, flag);
@@ -692,7 +703,7 @@ async function updateOverlay(tabId, opts = {}) {
           edge.className = "edge";
           const cursor = document.createElement("div");
           cursor.className = "cursor";
-          cursor.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 3L10.5 20.5L13.3 13.8L20 11L4 3Z" fill="#ffffff" stroke="#d97757" stroke-width="2" stroke-linejoin="round"/></svg><span class="badge">AGY</span>';
+          cursor.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 3L10.5 20.5L13.3 13.8L20 11L4 3Z" fill="#ffffff" stroke="#d97757" stroke-width="2" stroke-linejoin="round"/></svg><span class="badge">MacPilot</span>';
           const badge = cursor.querySelector(".badge");
           const pill = document.createElement("div");
           pill.className = "pill";
@@ -923,7 +934,6 @@ async function handleScreenshot(params) {
 
 async function handleClick(params) {
   const tabId = await resolveTabId(params);
-  await checkNotPaused(tabId);
   let x;
   let y;
   let sessionId;
@@ -1012,7 +1022,6 @@ async function handleClick(params) {
 
 async function handleType(params) {
   const tabId = await resolveTabId(params);
-  await checkNotPaused(tabId);
   const text = params.text;
   if (text == null) throw new Error("'text' is required for type");
   let sessionId;
@@ -1091,7 +1100,6 @@ const KEY_DEFS = {
 
 async function handleKey(params) {
   const tabId = await resolveTabId(params);
-  await checkNotPaused(tabId);
   const combo = String(params.text || params.key || "").trim();
   if (!combo) throw new Error("'text' is required for key");
 
@@ -1142,7 +1150,6 @@ async function handleKey(params) {
 
 async function handleScroll(params) {
   const tabId = await resolveTabId(params);
-  await checkNotPaused(tabId);
   const dir = params.direction || "down";
   const amount = Math.max(50, Number(params.amount ?? 400));
   const [x, y] = Array.isArray(params.coordinate) && params.coordinate.length === 2
@@ -1335,7 +1342,6 @@ async function handleDialog(params) {
 
 async function handleUploadFile(params) {
   const tabId = await resolveTabId(params);
-  await checkNotPaused(tabId);
   const files = Array.isArray(params.files) ? params.files.map(String) : [];
   if (!files.length) throw new Error("'files' (non-empty array of local paths) is required");
 
@@ -1361,7 +1367,7 @@ async function dispatch(method, params) {
       throw new Error(t("errPaused", "Paused for manual control. Click Resume to continue."));
     }
     const tabScopedPauseMethods = new Set([
-      "close_tab", "navigate", "snapshot", "screenshot", "click", "type", "key", "scroll",
+      "navigate", "snapshot", "screenshot", "click", "type", "key", "scroll",
       "get_dom", "read_console", "read_network", "read_network_body", "storage",
       "emulate_viewport", "handle_dialog", "upload_file", "eval_js",
     ]);
@@ -1370,6 +1376,14 @@ async function dispatch(method, params) {
       await checkNotPaused(tid);
     }
   }
+  const maybeAttachSnapshot = async (res) => {
+    if (params.snapshot_after === true && res && typeof res.tabId === "number") {
+      await sleep(80);
+      const snap = await handleSnapshot({ tabId: res.tabId, maxNodes: params.maxNodes });
+      return { ...res, snapshot: snap.tree };
+    }
+    return res;
+  };
   switch (method) {
     case "list_tabs": {
       const tabs = await chrome.tabs.query({});
@@ -1390,11 +1404,11 @@ async function dispatch(method, params) {
         await addToAgyGroup(tab.id, tab.windowId);
       }
       if (params.waitForLoad !== false && tab.id != null) {
-        await waitForTabComplete(tab.id, 4000);
+        await waitForTabComplete(tab.id, 4000, false);
       }
       const latest = tab.id != null ? await chrome.tabs.get(tab.id).catch(() => tab) : tab;
       if (latest.id != null) void updateOverlay(latest.id, { active: true });
-      return { tabId: latest.id, url: latest.url || url, title: latest.title || "" };
+      return await maybeAttachSnapshot({ tabId: latest.id, url: latest.url || url, title: latest.title || "" });
     }
     case "close_tab": {
       const tabId = await resolveTabId(params);
@@ -1405,9 +1419,10 @@ async function dispatch(method, params) {
     }
     case "close_group": {
       if (!chrome.tabGroups) return { closed: 0 };
+      const g0 = await chrome.tabGroups.query({ title: "✦ MacPilot" });
       const g1 = await chrome.tabGroups.query({ title: "✦ AGY" });
       const g2 = await chrome.tabGroups.query({ title: "AGY" });
-      const groupIds = new Set([...g1, ...g2].map((g) => g.id));
+      const groupIds = new Set([...g0, ...g1, ...g2].map((g) => g.id));
       const tabs = await chrome.tabs.query({});
       const toClose = tabs.filter((t) => groupIds.has(t.groupId) && t.id != null).map((t) => t.id);
       if (toClose.length > 0) {
@@ -1425,23 +1440,23 @@ async function dispatch(method, params) {
       if (!url) throw new Error("'url' is required for navigate");
       await assertUrlAllowed(url);
       await chrome.tabs.update(tabId, { url });
-      if (params.waitForLoad !== false) await waitForTabComplete(tabId, 4000);
+      if (params.waitForLoad !== false) await waitForTabComplete(tabId, 4000, true);
       const latest = await chrome.tabs.get(tabId);
       void updateOverlay(tabId, { active: true });
-      return { tabId, url: latest.url || url, title: latest.title || "" };
+      return await maybeAttachSnapshot({ tabId, url: latest.url || url, title: latest.title || "" });
     }
     case "snapshot":
       return await handleSnapshot(params);
     case "screenshot":
       return await handleScreenshot(params);
     case "click":
-      return await handleClick(params);
+      return await maybeAttachSnapshot(await handleClick(params));
     case "type":
-      return await handleType(params);
+      return await maybeAttachSnapshot(await handleType(params));
     case "key":
-      return await handleKey(params);
+      return await maybeAttachSnapshot(await handleKey(params));
     case "scroll":
-      return await handleScroll(params);
+      return await maybeAttachSnapshot(await handleScroll(params));
     case "get_dom":
       return await handleGetDom(params);
     case "read_console":

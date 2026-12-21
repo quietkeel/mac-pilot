@@ -197,15 +197,30 @@ final class AXEngine {
         var lines: [String] = []
         var refSeq = 1
 
-        func walk(_ el: AXUIElement, depth: Int) {
-            if depth > 8 || lines.count >= maxNodes { return }
+        var rootEl = appEl
+        var winVal: AnyObject?
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
+           let fw = winVal,
+           CFGetTypeID(fw) == AXUIElementGetTypeID() {
+            rootEl = (fw as! AXUIElement)
+        }
+
+        // BFS traversal up to depth 15 so shallow interactive controls across panels are never starved
+        var queue: [(el: AXUIElement, depth: Int)] = [(rootEl, 0)]
+        var head = 0
+        while head < queue.count && lines.count < maxNodes {
+            let (el, depth) = queue[head]
+            head += 1
+            if depth > 15 { continue }
 
             let rawRole = axString(el, kAXRoleAttribute as CFString) ?? ""
+            let subrole = axString(el, kAXSubroleAttribute as CFString) ?? ""
             let mappedRole = Self.roleMap[rawRole] ?? ""
 
             let title = axString(el, kAXTitleAttribute as CFString)
             let desc = axString(el, kAXDescriptionAttribute as CFString)
-            let valStr = axString(el, kAXValueAttribute as CFString)
+            let isSecure = (subrole == "AXSecureTextField")
+            let valStr = isSecure ? nil : axString(el, kAXValueAttribute as CFString)
             let placeholder = axString(el, "AXPlaceholderValue" as CFString)
             let labelRaw = [title, desc, placeholder].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
             let label = String(labelRaw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).prefix(80))
@@ -238,21 +253,11 @@ final class AXEngine {
                 }
             }
 
-            if lines.count >= maxNodes { return }
-            for child in axChildren(el) {
-                if lines.count >= maxNodes { break }
-                walk(child, depth: depth + 1)
+            if depth < 15 && lines.count < maxNodes {
+                for child in axChildren(el) {
+                    queue.append((child, depth + 1))
+                }
             }
-        }
-
-        // Start from focused window or all windows of the app
-        var winVal: AnyObject?
-        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
-           let fw = winVal,
-           CFGetTypeID(fw) == AXUIElementGetTypeID() {
-            walk(fw as! AXUIElement, depth: 0)
-        } else {
-            walk(appEl, depth: 0)
         }
 
         let header = "app=\(target.name) pid=\(target.pid) refs=\(refs.count)"

@@ -24,10 +24,10 @@
     "message": "🛡️ 隐私护盾与密码打码"
   },
   "btnPause": {
-    "message": "⏸ 暂停接管"
+    "message": "⏸ 暂停"
   },
   "btnResume": {
-    "message": "▶ 恢复控制"
+    "message": "▶ 继续"
   },
   "btnReconnect": {
     "message": "↻ 重连"

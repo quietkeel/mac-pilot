@@ -3,6 +3,11 @@ const statusEl = document.getElementById("status");
 const reconnectBtn = document.getElementById("reconnect");
 const pauseBtn = document.getElementById("pauseBtn");
 const privacyToggle = document.getElementById("privacyToggle");
+const versionEl = document.getElementById("version");
+try {
+  const v = chrome.runtime?.getManifest?.()?.version;
+  if (v && versionEl) versionEl.textContent = `v${v}`;
+} catch {}
 
 let currentPaused = false;
 

@@ -43,6 +43,26 @@ final class DesktopEngine {
     var lastImgH: Int = 576
     let ax = AXEngine()
     let hud = OverlayHUD()
+    private var isQueueBusy = false
+    private var queueWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func enqueue<T>(_ body: () async -> T) async -> T {
+        if isQueueBusy {
+            await withCheckedContinuation { cont in
+                queueWaiters.append(cont)
+            }
+        }
+        isQueueBusy = true
+        defer {
+            if !queueWaiters.isEmpty {
+                let next = queueWaiters.removeFirst()
+                next.resume()
+            } else {
+                isQueueBusy = false
+            }
+        }
+        return await body()
+    }
 
     init() {
         refreshLogicalSize()
@@ -181,6 +201,8 @@ final class DesktopEngine {
                 return ni
             }
             pb.writeObjects(restored)
+        } else {
+            pb.clearContents()
         }
     }
 
@@ -206,7 +228,19 @@ final class DesktopEngine {
         var srcH = Double(logicalH)
         var targetWindowDesc: String? = nil
 
-        if let wid = windowId ?? (appName.flatMap { ax.listWindows(appFilter: $0).first?.windowId }) {
+        let resolvedWid: UInt32?
+        if let windowId {
+            resolvedWid = windowId
+        } else if let appName {
+            guard let found = ax.listWindows(appFilter: appName).first?.windowId else {
+                throw NSError(domain: "mac-pilot", code: 15, userInfo: [NSLocalizedDescriptionKey: "No visible window found for app '\(appName)'"])
+            }
+            resolvedWid = found
+        } else {
+            resolvedWid = nil
+        }
+
+        if let wid = resolvedWid {
             guard let scWin = content.windows.first(where: { $0.windowID == wid }) else {
                 throw NSError(domain: "mac-pilot", code: 15, userInfo: [NSLocalizedDescriptionKey: "Window not found for ScreenCaptureKit (wid=\(wid))"])
             }
@@ -384,13 +418,22 @@ final class DesktopEngine {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             proc.arguments = ["-a", app]
-            try proc.run()
-            proc.waitUntilExit()
-            if proc.terminationStatus != 0 {
+            let status: Int32 = await withCheckedContinuation { cont in
+                proc.terminationHandler = { p in
+                    cont.resume(returning: p.terminationStatus)
+                }
+                do {
+                    try proc.run()
+                } catch {
+                    proc.terminationHandler = nil
+                    cont.resume(returning: -1)
+                }
+            }
+            if status != 0 {
                 throw NSError(
                     domain: "mac-pilot",
                     code: 8,
-                    userInfo: [NSLocalizedDescriptionKey: "Failed to focus app '\(app)' (exit \(proc.terminationStatus))"]
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to focus app '\(app)' (exit \(status))"]
                 )
             }
             hud.show(allowOverlay: allowOverlay)
@@ -461,9 +504,20 @@ final class DesktopEngine {
     }
 
     func handle(_ args: [String: Any]) async -> [String: Any] {
-        do {
-            let action = args["action"] as? String ?? ""
-            let settleMs = max(0, min(3000, (args["settle_ms"] as? NSNumber)?.intValue ?? 80))
+        let action = args["action"] as? String ?? ""
+        if action == "set_paused" || action == "overlay_status" {
+            do {
+                let res = try await executeSingle(args)
+                var out: [String: Any] = ["ok": true, "text": res.text]
+                for (k, v) in res.extra { out[k] = v }
+                return out
+            } catch {
+                return ["ok": false, "error": error.localizedDescription]
+            }
+        }
+        return await enqueue {
+            do {
+                let settleMs = max(0, min(3000, (args["settle_ms"] as? NSNumber)?.intValue ?? 80))
             let maxW = (args["max_width"] as? NSNumber)?.intValue ?? 1024
             let maxNodes = (args["maxNodes"] as? NSNumber)?.intValue ?? 120
             let wid = (args["window_id"] as? NSNumber)?.uint32Value
@@ -522,9 +576,10 @@ final class DesktopEngine {
                     out["image"] = try await captureJPEG(maxWidth: maxW, quality: 0.50, region: nil, space: "image", windowId: wid, appName: appName)
                 }
             }
-            return out
-        } catch {
-            return ["ok": false, "error": error.localizedDescription]
+                return out
+            } catch {
+                return ["ok": false, "error": error.localizedDescription]
+            }
         }
     }
 }

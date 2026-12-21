@@ -67,10 +67,15 @@ async function handleChrome(args: Record<string, unknown>) {
   }
 
   const result = await callDaemon<Record<string, unknown>>(action, args);
+  const snapshotStr = typeof result?.snapshot === "string" ? result.snapshot : null;
+  if (snapshotStr) delete result.snapshot;
   const content: Array<Record<string, unknown>> = [{ type: "text", text: JSON.stringify(result) }];
+  if (snapshotStr) {
+    content.push({ type: "text", text: snapshotStr });
+  }
 
   const interactive = new Set(["click", "type", "key", "scroll", "navigate", "open_tab", "act"]);
-  const wantSnap = args.snapshot_after === true;
+  const wantSnap = args.snapshot_after === true && !snapshotStr;
   const wantShot = args.screenshot_after !== undefined ? Boolean(args.screenshot_after) : false;
   if (interactive.has(action) && (wantSnap || wantShot) && typeof result?.tabId === "number") {
     await Bun.sleep(80);
@@ -97,14 +102,17 @@ async function handleComputer(args: Record<string, unknown>) {
   if (!action) throw new Error("'action' is required");
   const res = await callDaemon<{
     text?: string;
+    snapshot?: string;
     image?: { data: string; mimeType?: string; meta?: string };
+    [k: string]: unknown;
   }>(`desktop.${action}`, args, 30000);
 
   const content: Array<Record<string, unknown>> = [];
   if (res.image?.data) {
     content.push({ type: "image", data: res.image.data, mimeType: res.image.mimeType || "image/jpeg" });
   }
-  content.push({ type: "text", text: res.text || res.image?.meta || "ok" });
+  const textOut = res.text || res.image?.meta || JSON.stringify(res);
+  content.push({ type: "text", text: textOut });
   return content;
 }
 
