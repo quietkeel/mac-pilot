@@ -25,6 +25,11 @@ Fast, zero-focus-stealing **Browser + Native macOS** automation via MCP (`chrome
   - `computer-cli shot /tmp/win.jpg --app <App>` → single-window `ScreenCaptureKit` capture
 - **Fallback CGEvent control** (for custom-drawn/canvas UIs): `click <x,y>`, `type <text>`, `key <combo>`, `pos`.
 
-## 3. Cross-App Macros & Safety
+## 3. Fast-Path (Low-Latency)
+- **Minimize LLM round-trips**: Use `action="batch"` with `snapshot_after=true, screenshot_after=false` to chain `click` + `type` + `key` and get the updated AX tree in one tool call.
+- On `open_tab` / `navigate` / `act`, pass `snapshot_after=true` (or `--snap` in `chrome-cli`) instead of making a second `snapshot` call.
+- Prefer AX trees over screenshots unless visual layout inspection is required.
+
+## 4. Cross-App Macros & Safety
 - Record repeatable Chrome + Desktop flows with `macro_start` / `macro_stop` and replay with 0 LLM tokens via `macro_replay`.
 - Privacy shield auto-blurs password fields and blocks banking/password-manager domains; confirm with the user before destructive, financial, or external-publish actions.

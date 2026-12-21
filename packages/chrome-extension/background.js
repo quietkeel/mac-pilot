@@ -379,14 +379,16 @@ async function evalTab(tabId, expression, sessionId = undefined) {
   return res?.result?.value;
 }
 
-function waitForTabComplete(tabId, timeoutMs = 15000) {
+function waitForTabComplete(tabId, timeoutMs = 4000) {
   return new Promise((resolve) => {
     let done = false;
+    let poll = null;
     const finish = () => {
       if (done) return;
       done = true;
       chrome.tabs.onUpdated.removeListener(onUpdated);
       clearTimeout(timer);
+      if (poll) clearInterval(poll);
       resolve();
     };
     const onUpdated = (id, info) => {
@@ -397,6 +399,13 @@ function waitForTabComplete(tabId, timeoutMs = 15000) {
     chrome.tabs.get(tabId).then((t) => {
       if (t && t.status === "complete") finish();
     }).catch(finish);
+    poll = setInterval(async () => {
+      if (done || !attachedTabs.has(tabId)) return;
+      try {
+        const rs = await evalTab(tabId, "document.readyState");
+        if (rs === "interactive" || rs === "complete") finish();
+      } catch {}
+    }, 200);
   });
 }
 
@@ -416,9 +425,7 @@ async function checkNotPaused(tabId) {
     if (!privacyConfig.globalPaused && !pagePaused) return;
     await sleep(300);
   }
-  if (paused || privacyConfig.globalPaused) {
-    throw new Error(t("errPaused", "Paused for manual control. Click Resume to continue."));
-  }
+  throw new Error(t("errPaused", "Paused for manual control. Click Resume to continue."));
 }
 
 async function resolveTabId(params) {
@@ -531,21 +538,39 @@ async function handleSnapshot(params) {
     }
   };
 
-  for (let fIdx = 0; fIdx < frameIds.length; fIdx++) {
+  const frameResults = await Promise.all(
+    frameIds.map(async (fid, fIdx) => {
+      try {
+        const res = await cdp(tabId, "Accessibility.getFullAXTree", fid ? { frameId: fid } : {});
+        return { nodes: res?.nodes || [], sessionId: undefined, tag: fIdx > 0 ? `[iframe#${fIdx}]` : null };
+      } catch {
+        return { nodes: [], sessionId: undefined, tag: null };
+      }
+    })
+  );
+  for (const fr of frameResults) {
     if (lines.length >= maxNodes) break;
-    try {
-      const res = await cdp(tabId, "Accessibility.getFullAXTree", frameIds[fIdx] ? { frameId: frameIds[fIdx] } : {});
-      appendAxNodes(res?.nodes || [], undefined, fIdx > 0 ? `[iframe#${fIdx}]` : null);
-    } catch {}
+    appendAxNodes(fr.nodes, fr.sessionId, fr.tag);
   }
 
-  let oopifIdx = 1;
-  for (const [sessionId, frameUrl] of st.childSessions.entries()) {
+  const childEntries = Array.from(st.childSessions.entries());
+  const oopifResults = await Promise.all(
+    childEntries.map(async ([sessionId, frameUrl], idx) => {
+      try {
+        const res = await cdp(tabId, "Accessibility.getFullAXTree", {}, sessionId);
+        return {
+          nodes: res?.nodes || [],
+          sessionId,
+          tag: `[oopif#${idx + 1} ${String(frameUrl).slice(0, 60)}]`,
+        };
+      } catch {
+        return { nodes: [], sessionId, tag: null };
+      }
+    })
+  );
+  for (const or of oopifResults) {
     if (lines.length >= maxNodes) break;
-    try {
-      const res = await cdp(tabId, "Accessibility.getFullAXTree", {}, sessionId);
-      appendAxNodes(res?.nodes || [], sessionId, `[oopif#${oopifIdx++} ${String(frameUrl).slice(0, 60)}]`);
-    } catch {}
+    appendAxNodes(or.nodes, or.sessionId, or.tag);
   }
 
   let tabInfo = { title: "", url: "" };
@@ -557,7 +582,7 @@ async function handleSnapshot(params) {
   const header = [];
   if (st.dialog) header.push(`[ACTIVE DIALOG: ${st.dialog.type}] ${JSON.stringify(st.dialog.message)}`);
   header.push(`tabId=${tabId} title=${JSON.stringify(tabInfo.title)} url=${tabInfo.url} refs=${st.refs.size}`);
-  await updateOverlay(tabId, { active: true });
+  void updateOverlay(tabId, { active: true });
 
   return {
     tabId,
@@ -815,7 +840,7 @@ async function resolveSelectorBackendNode(tabId, selector) {
 async function handleScreenshot(params) {
   const tabId = await resolveTabId(params);
   await ensureAttached(tabId);
-  const quality = Math.max(20, Math.min(95, Number(params.quality ?? 60)));
+  const quality = Math.max(20, Math.min(95, Number(params.quality ?? 50)));
   const maskPasswords = privacyConfig.privacyEnabled || params.maskPasswords !== false;
   const st = getTabState(tabId);
 
@@ -976,7 +1001,7 @@ async function handleClick(params) {
   const button = params.button === "right" ? "right" : params.button === "middle" ? "middle" : "left";
   const clickCount = Math.max(1, Math.min(3, Number(params.clickCount ?? 1)));
 
-  if (!sessionId) await updateOverlay(tabId, { x, y, label: t("cursorClick", "MacPilot · Click"), ripple: true });
+  if (!sessionId) void updateOverlay(tabId, { x, y, label: t("cursorClick", "MacPilot · Click"), ripple: true });
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId);
   for (let i = 1; i <= clickCount; i++) {
     await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount: i }, sessionId);
@@ -1040,7 +1065,7 @@ async function handleType(params) {
     );
   }
 
-  if (!sessionId) await updateOverlay(tabId, { useActiveElement: true, label: t("cursorType", "MacPilot · Type") });
+  if (!sessionId) void updateOverlay(tabId, { useActiveElement: true, label: t("cursorType", "MacPilot · Type") });
   await cdp(tabId, "Input.insertText", { text: String(text) }, sessionId);
   return { tabId, typedLength: String(text).length };
 }
@@ -1132,7 +1157,7 @@ async function handleScroll(params) {
   else if (dir === "left") deltaX = -amount;
   else throw new Error(`Unsupported scroll direction: ${dir}`);
 
-  await updateOverlay(tabId, { x, y, label: t("cursorScroll", "MacPilot · Scroll") });
+  void updateOverlay(tabId, { x, y, label: t("cursorScroll", "MacPilot · Scroll") });
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
   return { tabId, scrolled: { dir, amount } };
 }
@@ -1365,10 +1390,10 @@ async function dispatch(method, params) {
         await addToAgyGroup(tab.id, tab.windowId);
       }
       if (params.waitForLoad !== false && tab.id != null) {
-        await waitForTabComplete(tab.id, 15000);
+        await waitForTabComplete(tab.id, 4000);
       }
       const latest = tab.id != null ? await chrome.tabs.get(tab.id).catch(() => tab) : tab;
-      if (latest.id != null) await updateOverlay(latest.id, { active: true });
+      if (latest.id != null) void updateOverlay(latest.id, { active: true });
       return { tabId: latest.id, url: latest.url || url, title: latest.title || "" };
     }
     case "close_tab": {
@@ -1400,9 +1425,9 @@ async function dispatch(method, params) {
       if (!url) throw new Error("'url' is required for navigate");
       await assertUrlAllowed(url);
       await chrome.tabs.update(tabId, { url });
-      if (params.waitForLoad !== false) await waitForTabComplete(tabId, 15000);
+      if (params.waitForLoad !== false) await waitForTabComplete(tabId, 4000);
       const latest = await chrome.tabs.get(tabId);
-      await updateOverlay(tabId, { active: true });
+      void updateOverlay(tabId, { active: true });
       return { tabId, url: latest.url || url, title: latest.title || "" };
     }
     case "snapshot":
@@ -1467,14 +1492,23 @@ async function dispatch(method, params) {
         const res = await dispatch(subMethod, sub);
         if (res && typeof res.tabId === "number") currentTabId = res.tabId;
         logs.push({ step: i + 1, action: subMethod, result: res });
-        if (i < actions.length - 1) await sleep(50);
+        if (i < actions.length - 1) await sleep(40);
       }
+      let snapshot = null;
       let screenshot = null;
-      if (params.screenshot_after !== false && currentTabId != null) {
-        await sleep(120);
-        screenshot = await handleScreenshot({ tabId: currentTabId, quality: params.quality ?? 60 });
+      const wantSnap = params.snapshot_after === true;
+      const wantShot = params.screenshot_after === true || (params.screenshot_after !== false && !wantSnap);
+      if (currentTabId != null && (wantSnap || wantShot)) {
+        await sleep(80);
       }
-      return { tabId: currentTabId, steps: logs, screenshot };
+      if (wantSnap && currentTabId != null) {
+        const snap = await handleSnapshot({ tabId: currentTabId, maxNodes: params.maxNodes });
+        snapshot = snap.tree;
+      }
+      if (wantShot && currentTabId != null) {
+        screenshot = await handleScreenshot({ tabId: currentTabId, quality: params.quality ?? 50 });
+      }
+      return { tabId: currentTabId, steps: logs, snapshot, screenshot };
     }
     default:
       throw new Error(`Unsupported method: ${method}`);

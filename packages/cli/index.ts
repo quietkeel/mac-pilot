@@ -18,9 +18,11 @@ function optTabId(arg?: string): number | undefined {
 }
 
 async function runChromeCli(args: string[]) {
-  const cmd = args[0];
+  const snapAfter = args.includes("--snap");
+  const cleanArgs = args.filter((a) => a !== "--snap");
+  const cmd = cleanArgs[0];
   if (!cmd || cmd === "-h" || cmd === "--help") {
-    console.log(`Usage: chrome-cli <command> [args]
+    console.log(`Usage: chrome-cli <command> [args] [--snap]
   status                               Check daemon & extension status
   tabs                                 List open tabs
   open <url>                           Open URL in background AGY tab group
@@ -42,10 +44,12 @@ async function runChromeCli(args: string[]) {
   upload <tabId> <ref|sel> <file...>
   close <tabId>                        Close tab
   close-group                          Close all tabs in AGY group
-  rpc <method> [jsonParams]            Raw RPC`);
+  rpc <method> [jsonParams]            Raw RPC
+  (Tip: pass --snap on open/nav/act/click/type/key to return the updated AX tree in one call)`);
     return;
   }
 
+  let resObj: any = null;
   switch (cmd) {
     case "status":
       console.log(JSON.stringify(await ensureDaemon()));
@@ -54,25 +58,28 @@ async function runChromeCli(args: string[]) {
       console.log(JSON.stringify(await callDaemon("list_tabs"), null, 2));
       break;
     case "open": {
-      if (!args[1]) throw new Error("Missing <url>");
-      console.log(JSON.stringify(await callDaemon("open_tab", { url: args[1] })));
+      if (!cleanArgs[1]) throw new Error("Missing <url>");
+      resObj = await callDaemon("open_tab", { url: cleanArgs[1] });
+      console.log(JSON.stringify(resObj));
       break;
     }
     case "nav": {
-      const tabId = Number(args[1]);
-      if (!tabId || !args[2]) throw new Error("Usage: chrome-cli nav <tabId> <url>");
-      console.log(JSON.stringify(await callDaemon("navigate", { tabId, url: args[2] })));
+      const tabId = Number(cleanArgs[1]);
+      if (!tabId || !cleanArgs[2]) throw new Error("Usage: chrome-cli nav <tabId> <url>");
+      resObj = await callDaemon("navigate", { tabId, url: cleanArgs[2] });
+      console.log(JSON.stringify(resObj));
       break;
     }
     case "act": {
-      const tabId = Number(args[1]);
-      const target = args[2];
-      const op = args[3] || "click";
-      const text = args.slice(4).join(" ");
+      const tabId = Number(cleanArgs[1]);
+      const target = cleanArgs[2];
+      const op = cleanArgs[3] || "click";
+      const text = cleanArgs.slice(4).join(" ");
       if (!tabId || !target) throw new Error("Usage: chrome-cli act <tabId> <target> [click|type|find] [text]");
       const params: Record<string, unknown> = { tabId, target, operation: op };
       if (text) params.text = text;
-      console.log(JSON.stringify(await callDaemon("act", params), null, 2));
+      resObj = await callDaemon("act", params);
+      console.log(JSON.stringify(resObj, null, 2));
       break;
     }
     case "snap": {
@@ -94,25 +101,28 @@ async function runChromeCli(args: string[]) {
       break;
     }
     case "click": {
-      const tabId = Number(args[1]);
-      if (!tabId || !args[2]) throw new Error("Usage: chrome-cli click <tabId> <ref|selector|x,y>");
-      console.log(JSON.stringify(await callDaemon("click", { tabId, ...parseTarget(args[2]) })));
+      const tabId = Number(cleanArgs[1]);
+      if (!tabId || !cleanArgs[2]) throw new Error("Usage: chrome-cli click <tabId> <ref|selector|x,y>");
+      resObj = await callDaemon("click", { tabId, ...parseTarget(cleanArgs[2]) });
+      console.log(JSON.stringify(resObj));
       break;
     }
     case "type": {
-      const clear = args.includes("--clear");
-      const clean = args.filter((a) => a !== "--clear");
+      const clear = cleanArgs.includes("--clear");
+      const clean = cleanArgs.filter((a) => a !== "--clear");
       const tabId = Number(clean[1]);
       const target = clean[2];
       const text = clean.slice(3).join(" ");
       if (!tabId || !target || !text) throw new Error("Usage: chrome-cli type [--clear] <tabId> <ref|selector> <text>");
-      console.log(JSON.stringify(await callDaemon("type", { tabId, ...parseTarget(target), text, clear })));
+      resObj = await callDaemon("type", { tabId, ...parseTarget(target), text, clear });
+      console.log(JSON.stringify(resObj));
       break;
     }
     case "key": {
-      const tabId = Number(args[1]);
-      if (!tabId || !args[2]) throw new Error("Usage: chrome-cli key <tabId> <combo>");
-      console.log(JSON.stringify(await callDaemon("key", { tabId, text: args[2] })));
+      const tabId = Number(cleanArgs[1]);
+      if (!tabId || !cleanArgs[2]) throw new Error("Usage: chrome-cli key <tabId> <combo>");
+      resObj = await callDaemon("key", { tabId, text: cleanArgs[2] });
+      console.log(JSON.stringify(resObj));
       break;
     }
     case "scroll": {
@@ -210,6 +220,12 @@ async function runChromeCli(args: string[]) {
     }
     default:
       throw new Error(`Unknown chrome-cli command: ${cmd}`);
+  }
+
+  if (snapAfter && typeof resObj?.tabId === "number") {
+    await Bun.sleep(80);
+    const snap = await callDaemon<{ tree?: string }>("snapshot", { tabId: resObj.tabId });
+    if (snap.tree) console.log(snap.tree);
   }
 }
 

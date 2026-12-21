@@ -463,10 +463,13 @@ final class DesktopEngine {
     func handle(_ args: [String: Any]) async -> [String: Any] {
         do {
             let action = args["action"] as? String ?? ""
-            let settleMs = max(0, min(3000, (args["settle_ms"] as? NSNumber)?.intValue ?? 120))
+            let settleMs = max(0, min(3000, (args["settle_ms"] as? NSNumber)?.intValue ?? 80))
             let maxW = (args["max_width"] as? NSNumber)?.intValue ?? 1024
+            let maxNodes = (args["maxNodes"] as? NSNumber)?.intValue ?? 120
             let wid = (args["window_id"] as? NSNumber)?.uint32Value
             let appName = args["app"] as? String
+            let pid = (args["pid"] as? NSNumber)?.int32Value
+            let wantSnap = (args["snapshot_after"] as? Bool) ?? false
 
             if action == "batch" {
                 guard let subs = args["actions"] as? [[String: Any]], !subs.isEmpty else {
@@ -478,13 +481,22 @@ final class DesktopEngine {
                     logs.append("\(idx + 1). \(res.text)")
                     if idx < subs.count - 1 { try await Task.sleep(for: .milliseconds(40)) }
                 }
-                let wantShot = (args["screenshot_after"] as? Bool) ?? true
+                let wantShot = (args["screenshot_after"] as? Bool) ?? !wantSnap
                 var shot: [String: Any]?
-                if wantShot {
-                    if settleMs > 0 { try await Task.sleep(for: .milliseconds(settleMs)) }
-                    shot = try await captureJPEG(maxWidth: maxW, quality: 0.60, region: nil, space: "image", windowId: wid, appName: appName)
+                var snapTree: String?
+                if (wantShot || wantSnap) && settleMs > 0 {
+                    try await Task.sleep(for: .milliseconds(settleMs))
                 }
+                if wantSnap {
+                    let snap = try ax.snapshot(appName: appName, pid: pid, maxNodes: maxNodes)
+                    snapTree = snap["tree"] as? String
+                }
+                if wantShot {
+                    shot = try await captureJPEG(maxWidth: maxW, quality: 0.50, region: nil, space: "image", windowId: wid, appName: appName)
+                }
+                if let snapTree { logs.append(snapTree) }
                 var out: [String: Any] = ["ok": true, "text": logs.joined(separator: "\n")]
+                if let snapTree { out["snapshot"] = snapTree }
                 if let shot { out["image"] = shot }
                 return out
             }
@@ -495,10 +507,19 @@ final class DesktopEngine {
             if let img = res.image {
                 out["image"] = img
             } else {
-                let wantShot = (args["screenshot_after"] as? Bool) ?? res.defaultSnap
+                let wantShot = (args["screenshot_after"] as? Bool) ?? (wantSnap ? false : res.defaultSnap)
+                if (wantShot || wantSnap) && settleMs > 0 {
+                    try await Task.sleep(for: .milliseconds(settleMs))
+                }
+                if wantSnap {
+                    let snap = try ax.snapshot(appName: appName, pid: pid, maxNodes: maxNodes)
+                    if let tree = snap["tree"] as? String {
+                        out["snapshot"] = tree
+                        out["text"] = res.text + "\n" + tree
+                    }
+                }
                 if wantShot {
-                    if settleMs > 0 { try await Task.sleep(for: .milliseconds(settleMs)) }
-                    out["image"] = try await captureJPEG(maxWidth: maxW, quality: 0.60, region: nil, space: "image", windowId: wid, appName: appName)
+                    out["image"] = try await captureJPEG(maxWidth: maxW, quality: 0.50, region: nil, space: "image", windowId: wid, appName: appName)
                 }
             }
             return out

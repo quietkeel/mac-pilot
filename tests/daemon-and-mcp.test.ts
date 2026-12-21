@@ -168,10 +168,12 @@ describe("Daemon Security & CSWSH Protection", () => {
       jsonrpc: "2.0",
       id: 3,
       method: "tools/call",
-      params: { name: "chrome", arguments: { action: "act", tabId: 42, target: "Submit" } },
+      params: { name: "chrome", arguments: { action: "act", tabId: 42, target: "Submit", snapshot_after: true } },
     });
     expect(r3.result.isError).toBe(false);
     expect(r3.result.content[0].text).toContain("e2");
+    expect(r3.result.content.length).toBe(2);
+    expect(r3.result.content[1].text).toContain("tabId=42");
 
     ws.close();
     mcp.stdin!.end();

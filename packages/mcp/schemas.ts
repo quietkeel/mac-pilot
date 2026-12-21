@@ -1,8 +1,9 @@
 export const MCP_INSTRUCTIONS = [
   "mac-pilot v3.0 provides fast, zero-config browser & macOS desktop control:",
-  "1. Web tasks -> use `chrome` (background CDP via real Chrome logins, NEVER steals mouse or focus, masks passwords, blocks sensitive domains, shows takeover pill).",
-  "2. Native macOS apps -> use `computer` (MacPilot.app Swift 6 AXUIElement + ScreenCaptureKit). Prefer `list_windows` -> `act(app, target)` or `snapshot(app)` + `click_ref(ref)`/`type_ref(ref)` for background zero-focus control, or `screenshot(app=...)` for single-window capture.",
-  "3. Cross-app workflows -> use `macro_start`/`macro_replay` to replay Chrome + Desktop steps with 0 LLM tokens.",
+  "1. MINIMIZE ROUND-TRIPS: Chain multi-step UI interactions (click + type + key) into one `action='batch'` call with `snapshot_after=true, screenshot_after=false`, or pass `snapshot_after=true` on `open_tab`/`navigate`/`act` instead of making separate `snapshot` calls.",
+  "2. Prefer compact AX trees (`snapshot` / `snapshot_after=true`) over `screenshot` unless visual layout inspection is required.",
+  "3. Web tasks -> `chrome` (background CDP via real Chrome logins, zero focus steal). Native macOS apps -> `computer` (`list_windows` -> `act`/`snapshot` + `click_ref`/`type_ref`, or `screenshot(app=...)`).",
+  "4. Cross-app workflows -> `macro_start`/`macro_replay` to replay Chrome + Desktop steps with 0 LLM tokens.",
 ].join("\n");
 
 export const CHROME_TOOL_DEF = {
@@ -95,7 +96,11 @@ export const CHROME_TOOL_DEF = {
       name: { type: "string", description: "Macro name for macro_start or macro_replay." },
       expression: { type: "string", description: "JS expression for eval_js." },
       duration: { type: "number", description: "Seconds for wait." },
-      quality: { type: "integer", default: 60 },
+      quality: { type: "integer", default: 50 },
+      snapshot_after: {
+        type: "boolean",
+        description: "Attach updated compact AX tree after action (saves an extra LLM round-trip; much faster than screenshot_after).",
+      },
       screenshot_after: { type: "boolean", description: "Attach JPEG screenshot after action." },
       actions: { type: "array", items: { type: "object" }, description: "Sub-actions for batch." },
     },
@@ -157,7 +162,11 @@ export const COMPUTER_TOOL_DEF = {
       scroll_amount: { type: "integer", default: 5 },
       duration: { type: "number", default: 0.5 },
       max_width: { type: "integer", default: 1024 },
-      settle_ms: { type: "integer", default: 120 },
+      settle_ms: { type: "integer", default: 80 },
+      snapshot_after: {
+        type: "boolean",
+        description: "Attach updated compact AX tree after action (saves an extra LLM round-trip; defaults screenshot_after to false).",
+      },
       screenshot_after: { type: "boolean" },
       overlay: { type: "boolean", description: "Show glowing desktop HUD overlay (default true)." },
       paused: { type: "boolean", description: "Pause or resume desktop takeover HUD (for action='set_paused')." },

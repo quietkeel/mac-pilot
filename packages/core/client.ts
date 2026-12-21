@@ -45,9 +45,9 @@ export async function callDaemon<T = any>(
   timeoutMs = 25000,
   port = DEFAULT_PORT
 ): Promise<T> {
-  await ensureDaemon(port);
   const token = getOrCreateToken();
-  const res = await fetch(`${getBridgeBase(port)}/rpc`, {
+  const url = `${getBridgeBase(port)}/rpc`;
+  const init: RequestInit = {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -55,7 +55,16 @@ export async function callDaemon<T = any>(
     },
     body: JSON.stringify({ method, params, timeoutMs }),
     signal: AbortSignal.timeout(timeoutMs + 2000),
-  });
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    await ensureDaemon(port);
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs + 2000) });
+  }
+
   const text = await res.text();
   let data: { ok?: boolean; result?: T; error?: string };
   try {

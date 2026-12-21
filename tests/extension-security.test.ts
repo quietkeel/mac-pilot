@@ -107,4 +107,17 @@ describe("Chrome Extension Security Invariants", () => {
     await sandbox.dispatch("screenshot", { tabId: 1, maskPasswords: false });
     expect(evalCalls.some((e) => e.includes("data-agy-orig-filter"))).toBe(true);
   });
+
+  test("batch with snapshot_after=true returns snapshot and skips screenshot", async () => {
+    const { sandbox } = loadBackgroundHarness({ privacyEnabled: true, globalPaused: false });
+    const res = await sandbox.dispatch("batch", {
+      tabId: 1,
+      actions: [{ action: "wait", duration: 0.05 }],
+      snapshot_after: true,
+    });
+    expect(res.steps.length).toBe(1);
+    expect(typeof res.snapshot).toBe("string");
+    expect(res.snapshot).toContain("tabId=1");
+    expect(res.screenshot).toBeNull();
+  });
 });

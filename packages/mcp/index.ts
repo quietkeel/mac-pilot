@@ -51,11 +51,15 @@ async function handleChrome(args: Record<string, unknown>) {
     const res = await callDaemon<{
       tabId?: number;
       steps?: unknown[];
+      snapshot?: string | null;
       screenshot?: Parameters<typeof formatScreenshotContent>[0] | null;
     }>("batch", args, 45000);
     const content: Array<Record<string, unknown>> = [
       { type: "text", text: JSON.stringify({ tabId: res.tabId, steps: res.steps }) },
     ];
+    if (res.snapshot) {
+      content.push({ type: "text", text: res.snapshot });
+    }
     if (res.screenshot?.data) {
       content.push(...formatScreenshotContent(res.screenshot));
     }
@@ -66,14 +70,24 @@ async function handleChrome(args: Record<string, unknown>) {
   const content: Array<Record<string, unknown>> = [{ type: "text", text: JSON.stringify(result) }];
 
   const interactive = new Set(["click", "type", "key", "scroll", "navigate", "open_tab", "act"]);
+  const wantSnap = args.snapshot_after === true;
   const wantShot = args.screenshot_after !== undefined ? Boolean(args.screenshot_after) : false;
-  if (interactive.has(action) && wantShot && typeof result?.tabId === "number") {
-    await Bun.sleep(100);
-    const shot = await callDaemon<Parameters<typeof formatScreenshotContent>[0]>("screenshot", {
-      tabId: result.tabId,
-      quality: args.quality ?? 60,
-    });
-    content.push(...formatScreenshotContent(shot));
+  if (interactive.has(action) && (wantSnap || wantShot) && typeof result?.tabId === "number") {
+    await Bun.sleep(80);
+    if (wantSnap) {
+      const snap = await callDaemon<{ tree?: string }>("snapshot", {
+        tabId: result.tabId,
+        maxNodes: args.maxNodes,
+      });
+      if (snap.tree) content.push({ type: "text", text: snap.tree });
+    }
+    if (wantShot) {
+      const shot = await callDaemon<Parameters<typeof formatScreenshotContent>[0]>("screenshot", {
+        tabId: result.tabId,
+        quality: args.quality ?? 50,
+      });
+      content.push(...formatScreenshotContent(shot));
+    }
   }
   return content;
 }
