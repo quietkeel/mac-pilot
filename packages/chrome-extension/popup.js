@@ -4,25 +4,42 @@ const reconnectBtn = document.getElementById("reconnect");
 const pauseBtn = document.getElementById("pauseBtn");
 const privacyToggle = document.getElementById("privacyToggle");
 
+let currentPaused = false;
+
+function t(key, fallback) {
+  try {
+    return (typeof chrome !== "undefined" && chrome.i18n?.getMessage?.(key)) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+document.querySelectorAll("[data-i18n]").forEach((el) => {
+  const key = el.getAttribute("data-i18n");
+  if (key) el.textContent = t(key, el.textContent || "");
+});
+
 function render(resp) {
   const connected = Boolean(resp?.connected);
-  const paused = Boolean(resp?.globalPaused);
+  currentPaused = Boolean(resp?.globalPaused);
   const privacy = resp?.privacyEnabled !== false;
 
   dot.classList.remove("ok", "paused");
   if (!connected) {
-    statusEl.textContent = "未连接";
-  } else if (paused) {
+    statusEl.textContent = t("statusDisconnected", "Disconnected");
+  } else if (currentPaused) {
     dot.classList.add("paused");
-    statusEl.textContent = "已暂停 (人工接管)";
+    statusEl.textContent = t("statusPaused", "Paused (Manual Control)");
   } else {
     dot.classList.add("ok");
-    statusEl.textContent = "Bridge 已连接";
+    statusEl.textContent = t("statusConnected", "Connected");
   }
 
   privacyToggle.checked = privacy;
-  pauseBtn.textContent = paused ? "▶ 恢复 AI" : "⏸ 暂停接管";
-  pauseBtn.className = paused ? "primary" : "warn";
+  pauseBtn.textContent = currentPaused
+    ? t("btnResume", "▶ Resume")
+    : t("btnPause", "⏸ Pause");
+  pauseBtn.className = currentPaused ? "primary" : "warn";
 }
 
 function refresh() {
@@ -36,15 +53,14 @@ function refresh() {
 }
 
 reconnectBtn.addEventListener("click", () => {
-  statusEl.textContent = "正在重连...";
+  statusEl.textContent = t("statusReconnecting", "Reconnecting...");
   chrome.runtime.sendMessage({ type: "reconnect" }, () => {
     setTimeout(refresh, 400);
   });
 });
 
 pauseBtn.addEventListener("click", () => {
-  const nextPaused = pauseBtn.textContent.includes("暂停");
-  chrome.runtime.sendMessage({ type: "set_paused", paused: nextPaused }, (resp) => {
+  chrome.runtime.sendMessage({ type: "set_paused", paused: !currentPaused }, (resp) => {
     render(resp || {});
   });
 });

@@ -9,5 +9,5 @@ OUT_ZIP="$OUT_DIR/mac-pilot-extension-v${VERSION}.zip"
 
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_ZIP"
-(cd "$EXT_DIR" && zip -qr "$OUT_ZIP" manifest.json background.js popup.html popup.js icons -x "*.DS_Store" -x "icons/icon512.png")
+(cd "$EXT_DIR" && zip -qr "$OUT_ZIP" manifest.json background.js popup.html popup.js icons _locales -x "*.DS_Store" -x "icons/icon512.png")
 ls -lh "$OUT_ZIP"

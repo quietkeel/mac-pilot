@@ -1,8 +1,36 @@
 import AppKit
 import Foundation
 
+private struct HUDStrings {
+    let running: String
+    let paused: String
+    let btnPause: String
+    let btnResume: String
+
+    static func current() -> HUDStrings {
+        let envLang = ProcessInfo.processInfo.environment["MAC_PILOT_LANG"]?.lowercased()
+        let sysLang = Locale.preferredLanguages.first?.lowercased() ?? "en"
+        let isZh = envLang.map { $0.hasPrefix("zh") } ?? sysLang.hasPrefix("zh")
+        if isZh {
+            return HUDStrings(
+                running: "✦ MacPilot 运行中",
+                paused: "⏸ 人工接管中",
+                btnPause: "⏸ 暂停",
+                btnResume: "▶ 继续"
+            )
+        }
+        return HUDStrings(
+            running: "✦ MacPilot Active",
+            paused: "⏸ Manual Control",
+            btnPause: "⏸ Pause",
+            btnResume: "▶ Resume"
+        )
+    }
+}
+
 @MainActor
 final class OverlayHUD {
+    private let strings = HUDStrings.current()
     private var frameWindow: NSWindow?
     private var cursorWindow: NSWindow?
     private var pillWindow: NSWindow?
@@ -84,7 +112,7 @@ final class OverlayHUD {
 
         if pillWindow == nil {
             let pw = NSWindow(
-                contentRect: NSRect(x: sf.maxX - 210, y: sf.minY + 24, width: 190, height: 36),
+                contentRect: NSRect(x: sf.maxX - 238, y: sf.minY + 24, width: 218, height: 36),
                 styleMask: .borderless,
                 backing: .buffered,
                 defer: false
@@ -95,24 +123,24 @@ final class OverlayHUD {
             pw.level = .statusBar
             pw.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
-            let pv = NSView(frame: NSRect(x: 0, y: 0, width: 190, height: 36))
+            let pv = NSView(frame: NSRect(x: 0, y: 0, width: 218, height: 36))
             pv.wantsLayer = true
             pv.layer?.backgroundColor = NSColor(red: 17/255, green: 24/255, blue: 39/255, alpha: 0.90).cgColor
             pv.layer?.cornerRadius = 18
             pv.layer?.borderWidth = 1
             pv.layer?.borderColor = NSColor(red: 217/255, green: 119/255, blue: 87/255, alpha: 0.65).cgColor
 
-            let lbl = NSTextField(labelWithString: "✦ AGY 运行中")
+            let lbl = NSTextField(labelWithString: strings.running)
             lbl.font = NSFont.systemFont(ofSize: 11, weight: .medium)
             lbl.textColor = .white
-            lbl.frame = NSRect(x: 12, y: 10, width: 95, height: 16)
+            lbl.frame = NSRect(x: 12, y: 10, width: 122, height: 16)
             pv.addSubview(lbl)
             pillLabel = lbl
 
-            let btn = NSButton(title: "⏸ 暂停", target: self, action: #selector(togglePause))
+            let btn = NSButton(title: strings.btnPause, target: self, action: #selector(togglePause))
             btn.bezelStyle = .inline
             btn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-            btn.frame = NSRect(x: 110, y: 6, width: 70, height: 24)
+            btn.frame = NSRect(x: 136, y: 6, width: 74, height: 24)
             pv.addSubview(btn)
             pillButton = btn
 
@@ -127,8 +155,8 @@ final class OverlayHUD {
 
     func setPaused(_ paused: Bool) {
         isPaused = paused
-        pillLabel?.stringValue = paused ? "⏸ 人工接管中" : "✦ AGY 运行中"
-        pillButton?.title = paused ? "▶ 继续" : "⏸ 暂停"
+        pillLabel?.stringValue = paused ? strings.paused : strings.running
+        pillButton?.title = paused ? strings.btnResume : strings.btnPause
         frameWindow?.contentView?.layer?.borderColor = (paused
             ? NSColor.systemOrange.withAlphaComponent(0.9)
             : NSColor(red: 217/255, green: 119/255, blue: 87/255, alpha: 0.78)

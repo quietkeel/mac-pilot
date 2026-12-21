@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DEFAULT_PORT, DESKTOP_BIN, EXTENSION_DIR, type SemanticActParams } from "../core/protocol.ts";
+import { t } from "../core/i18n.ts";
 import { getConfigDir, getOrCreateToken } from "../core/token.ts";
 import {
   clearActionCache,
@@ -129,9 +130,7 @@ async function callDesktop(args: Record<string, unknown>, timeoutMs = 20000): Pr
 
 async function callExt(method: string, params: Record<string, unknown>, timeoutMs = 25000): Promise<any> {
   if (!extWs) {
-    throw new Error(
-      `Chrome 扩展未连接。请在 Chrome 打开 chrome://extensions → 开启开发者模式 → 加载 ${EXTENSION_DIR}`
-    );
+    throw new Error(t("extNotConnected", { dir: EXTENSION_DIR }));
   }
   const id = String(nextId++);
   const resultPromise = new Promise<unknown>((resolve, reject) => {
@@ -278,7 +277,7 @@ Bun.serve<{ origin: string }>({
       if (ws === extWs) {
         extWs = null;
         extOrigin = "";
-        rejectAllPendingExt("Chrome 扩展已断开连接");
+        rejectAllPendingExt(t("extDisconnected"));
       }
     },
   },
@@ -293,9 +292,7 @@ async function executeAnyMethod(method: string, params: Record<string, unknown>,
     return await callDesktop({ ...params, action }, timeoutMs);
   }
   if (!extWs) {
-    throw new Error(
-      `Chrome 扩展未连接。请在 Chrome 打开 chrome://extensions → 开启开发者模式 → 加载 ${EXTENSION_DIR}`
-    );
+    throw new Error(t("extNotConnected", { dir: EXTENSION_DIR }));
   }
   if (method === "act") {
     return await semanticAct((m, p) => callExt(m, p, timeoutMs), params as unknown as SemanticActParams);

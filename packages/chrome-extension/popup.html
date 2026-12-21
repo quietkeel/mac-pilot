@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html>
 <head>
   <meta charset="utf-8" />
   <style>
@@ -86,26 +86,26 @@
   <div class="row">
     <div class="left">
       <span id="dot" class="dot"></span>
-      <strong id="status">检查中...</strong>
+      <strong id="status" data-i18n="statusChecking">Checking...</strong>
     </div>
     <span style="font-size:11px;color:#6b7280;">v2.3.0</span>
   </div>
 
   <div class="card">
     <label class="toggle">
-      <span>🛡️ 敏感域名保护 &amp; 密码打码</span>
+      <span data-i18n="privacyToggleLabel">🛡️ Privacy Shield &amp; Password Masking</span>
       <input type="checkbox" id="privacyToggle" checked />
     </label>
   </div>
 
   <div class="btns">
-    <button id="pauseBtn" class="warn">⏸ 暂停接管</button>
-    <button id="reconnect">↻ 重连</button>
+    <button id="pauseBtn" class="warn" data-i18n="btnPause">⏸ Pause</button>
+    <button id="reconnect" data-i18n="btnReconnect">↻ Reconnect</button>
   </div>
 
   <div class="hint">
-    端口: ws://127.0.0.1:19222/ext<br />
-    默认拦截网银/支付宝/密码管理器，截图自动模糊密码框。
+    <span data-i18n="hintPort">Endpoint: ws://127.0.0.1:19222/ext</span><br />
+    <span data-i18n="hintPrivacy">Blocks banking &amp; password managers by default and blurs password fields in screenshots.</span>
   </div>
   <script src="popup.js"></script>
 </body>

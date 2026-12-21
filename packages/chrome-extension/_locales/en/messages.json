@@ -1,0 +1,65 @@
+{
+  "extName": {
+    "message": "MacPilot Chrome Bridge"
+  },
+  "extDescription": {
+    "message": "Background CDP automation bridge for mac-pilot with privacy shield, takeover pill, OOPIF, and virtual cursor."
+  },
+  "statusChecking": {
+    "message": "Checking..."
+  },
+  "statusDisconnected": {
+    "message": "Disconnected"
+  },
+  "statusPaused": {
+    "message": "Paused (Manual Control)"
+  },
+  "statusConnected": {
+    "message": "Connected"
+  },
+  "statusReconnecting": {
+    "message": "Reconnecting..."
+  },
+  "privacyToggleLabel": {
+    "message": "🛡️ Privacy Shield & Password Masking"
+  },
+  "btnPause": {
+    "message": "⏸ Pause"
+  },
+  "btnResume": {
+    "message": "▶ Resume"
+  },
+  "btnReconnect": {
+    "message": "↻ Reconnect"
+  },
+  "hintPort": {
+    "message": "Endpoint: ws://127.0.0.1:19222/ext"
+  },
+  "hintPrivacy": {
+    "message": "Blocks banking & password managers by default and blurs password fields in screenshots."
+  },
+  "pillRunning": {
+    "message": "✦ MacPilot Active"
+  },
+  "pillPaused": {
+    "message": "⏸ Manual Control"
+  },
+  "pillBtnPause": {
+    "message": "⏸ Pause"
+  },
+  "pillBtnResume": {
+    "message": "▶ Resume"
+  },
+  "cursorClick": {
+    "message": "MacPilot · Click"
+  },
+  "cursorType": {
+    "message": "MacPilot · Type"
+  },
+  "cursorScroll": {
+    "message": "MacPilot · Scroll"
+  },
+  "errPaused": {
+    "message": "Paused for manual control. Click Resume to continue."
+  }
+}

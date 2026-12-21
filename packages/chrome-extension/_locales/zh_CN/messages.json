@@ -1,0 +1,65 @@
+{
+  "extName": {
+    "message": "MacPilot Chrome 桥接"
+  },
+  "extDescription": {
+    "message": "mac-pilot 后台 CDP 自动化桥接扩展，支持隐私护盾、人工接管胶囊、OOPIF 穿透与虚拟光标。"
+  },
+  "statusChecking": {
+    "message": "检查中..."
+  },
+  "statusDisconnected": {
+    "message": "未连接"
+  },
+  "statusPaused": {
+    "message": "已暂停（人工接管）"
+  },
+  "statusConnected": {
+    "message": "已连接"
+  },
+  "statusReconnecting": {
+    "message": "正在重连..."
+  },
+  "privacyToggleLabel": {
+    "message": "🛡️ 隐私护盾与密码打码"
+  },
+  "btnPause": {
+    "message": "⏸ 暂停接管"
+  },
+  "btnResume": {
+    "message": "▶ 恢复控制"
+  },
+  "btnReconnect": {
+    "message": "↻ 重连"
+  },
+  "hintPort": {
+    "message": "本地端点：ws://127.0.0.1:19222/ext"
+  },
+  "hintPrivacy": {
+    "message": "默认拦截网银与密码管理器，截图时自动模糊密码框。"
+  },
+  "pillRunning": {
+    "message": "✦ MacPilot 运行中"
+  },
+  "pillPaused": {
+    "message": "⏸ 人工接管中"
+  },
+  "pillBtnPause": {
+    "message": "⏸ 暂停"
+  },
+  "pillBtnResume": {
+    "message": "▶ 继续"
+  },
+  "cursorClick": {
+    "message": "MacPilot · 点击"
+  },
+  "cursorType": {
+    "message": "MacPilot · 输入"
+  },
+  "cursorScroll": {
+    "message": "MacPilot · 滚动"
+  },
+  "errPaused": {
+    "message": "已暂停以供人工接管，请点击「继续」恢复。"
+  }
+}

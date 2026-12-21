@@ -2,6 +2,14 @@ const BRIDGE_WS = "ws://127.0.0.1:19222/ext";
 const attachedTabs = new Set();
 const tabStates = new Map();
 
+function t(key, fallback) {
+  try {
+    return (typeof chrome !== "undefined" && chrome.i18n?.getMessage?.(key)) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 const DEFAULT_BLOCKED_DOMAINS = [
   "*alipay.com",
   "*icbc.com.cn",
@@ -408,7 +416,9 @@ async function checkNotPaused(tabId) {
     if (!privacyConfig.globalPaused && !pagePaused) return;
     await sleep(300);
   }
-  throw new Error("Paused by user takeover (resume from pill or extension popup to continue)");
+  if (paused || privacyConfig.globalPaused) {
+    throw new Error(t("errPaused", "Paused for manual control. Click Resume to continue."));
+  }
 }
 
 async function resolveTabId(params) {
@@ -563,6 +573,15 @@ async function handleSnapshot(params) {
 // Visual Overlay: virtual AGY cursor + edge glow + click ripple + takeover pill
 // ---------------------------------------------------------------------------
 async function updateOverlay(tabId, opts = {}) {
+  const payload = {
+    ...opts,
+    i18n: {
+      running: t("pillRunning", "✦ MacPilot Active"),
+      paused: t("pillPaused", "⏸ Manual Control"),
+      btnPause: t("pillBtnPause", "⏸ Pause"),
+      btnResume: t("pillBtnResume", "▶ Resume"),
+    },
+  };
   try {
     await evalTab(
       tabId,
@@ -652,21 +671,25 @@ async function updateOverlay(tabId, opts = {}) {
           const badge = cursor.querySelector(".badge");
           const pill = document.createElement("div");
           pill.className = "pill";
-          pill.innerHTML = '<span>✦ AGY 运行中</span><button type="button">⏸ 暂停</button>';
-          const pillText = pill.querySelector("span");
-          const pillBtn = pill.querySelector("button");
+          const lblSpan = document.createElement("span");
+          lblSpan.textContent = o.i18n.running;
+          const pillBtn = document.createElement("button");
+          pillBtn.type = "button";
+          pillBtn.textContent = o.i18n.btnPause;
+          pill.append(lblSpan, pillBtn);
+          const pillText = lblSpan;
           pillBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             window.__agyPaused = !window.__agyPaused;
             if (window.__agyPaused) {
               edge.classList.add("paused");
-              pillText.textContent = "⏸ 人工接管中";
-              pillBtn.textContent = "▶ 继续";
+              pillText.textContent = o.i18n.paused;
+              pillBtn.textContent = o.i18n.btnResume;
               pillBtn.classList.add("paused");
             } else {
               edge.classList.remove("paused");
-              pillText.textContent = "✦ AGY 运行中";
-              pillBtn.textContent = "⏸ 暂停";
+              pillText.textContent = o.i18n.running;
+              pillBtn.textContent = o.i18n.btnPause;
               pillBtn.classList.remove("paused");
             }
           });
@@ -762,7 +785,7 @@ async function updateOverlay(tabId, opts = {}) {
           })();
         }
         api.show(o);
-      })(${JSON.stringify(opts)})`
+      })(${JSON.stringify(payload)})`
     );
   } catch {}
 }
@@ -953,7 +976,7 @@ async function handleClick(params) {
   const button = params.button === "right" ? "right" : params.button === "middle" ? "middle" : "left";
   const clickCount = Math.max(1, Math.min(3, Number(params.clickCount ?? 1)));
 
-  if (!sessionId) await updateOverlay(tabId, { x, y, label: "AGY · 点击", ripple: true });
+  if (!sessionId) await updateOverlay(tabId, { x, y, label: t("cursorClick", "MacPilot · Click"), ripple: true });
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId);
   for (let i = 1; i <= clickCount; i++) {
     await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount: i }, sessionId);
@@ -1017,7 +1040,7 @@ async function handleType(params) {
     );
   }
 
-  if (!sessionId) await updateOverlay(tabId, { useActiveElement: true, label: "AGY · 输入" });
+  if (!sessionId) await updateOverlay(tabId, { useActiveElement: true, label: t("cursorType", "MacPilot · Type") });
   await cdp(tabId, "Input.insertText", { text: String(text) }, sessionId);
   return { tabId, typedLength: String(text).length };
 }
@@ -1109,7 +1132,7 @@ async function handleScroll(params) {
   else if (dir === "left") deltaX = -amount;
   else throw new Error(`Unsupported scroll direction: ${dir}`);
 
-  await updateOverlay(tabId, { x, y, label: "AGY · 滚动" });
+  await updateOverlay(tabId, { x, y, label: t("cursorScroll", "MacPilot · Scroll") });
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
   return { tabId, scrolled: { dir, amount } };
 }
@@ -1310,7 +1333,7 @@ async function dispatch(method, params) {
   await privacyReady;
   if (method !== "list_tabs") {
     if (privacyConfig.globalPaused) {
-      throw new Error("Paused by user takeover pill (click ▶ 继续 to resume)");
+      throw new Error(t("errPaused", "Paused for manual control. Click Resume to continue."));
     }
     const tabScopedPauseMethods = new Set([
       "close_tab", "navigate", "snapshot", "screenshot", "click", "type", "key", "scroll",
