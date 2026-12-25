@@ -8,4 +8,11 @@ fi
 if [ -z "$BUN_BIN" ] && [ -x "/opt/homebrew/bin/bun" ]; then
   BUN_BIN="/opt/homebrew/bin/bun"
 fi
+if [ -z "$BUN_BIN" ] && [ -x "/usr/local/bin/bun" ]; then
+  BUN_BIN="/usr/local/bin/bun"
+fi
+if [ -z "$BUN_BIN" ] || [ ! -x "$BUN_BIN" ]; then
+  echo "mac-pilot-native-host: bun binary not found" >&2
+  exit 1
+fi
 exec "$BUN_BIN" run "$SCRIPT_DIR/host.ts" "$@"

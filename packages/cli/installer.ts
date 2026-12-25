@@ -172,6 +172,10 @@ function writeCliWrapper(path: string, prefixArgs: string[] = []) {
 }
 
 function writeMcpWrapper(path: string, args: string[]) {
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink() || st.isFile()) unlinkSync(path);
+  } catch {}
   const script = `#!/usr/bin/env bash\nexec "${BUN_BIN}" run "${MCP_ENTRY}" ${args.join(" ")} "$@"\n`;
   writeFileSync(path, script, { mode: 0o755 });
   chmodSync(path, 0o755);
@@ -449,28 +453,47 @@ export function getInstalledNativeHostBin(home = homedir()): string {
 export function installNativeMessagingHost(home = homedir()): string[] {
   chmodSync(NATIVE_HOST_BIN, 0o755);
 
-  // Install a self-contained copy outside ~/Documents so macOS TCC never blocks Chrome's child process.
+  // Install self-contained copies outside ~/Documents so macOS TCC never blocks Chrome's child process.
   const hostDir = join(home, ".local", "share", "mac-pilot", "native-host");
   const installedBin = getInstalledNativeHostBin(home);
   const bundledJs = join(hostDir, "host.js");
+  const bundledServerJs = join(hostDir, "server.js");
   let hostPath = NATIVE_HOST_BIN;
 
   try {
     mkdirSync(hostDir, { recursive: true });
-    const buildRes = spawnSync(
+    const buildHost = spawnSync(
       BUN_BIN,
       ["build", join(PROJECT_ROOT, "packages", "native-host", "host.ts"), "--target=bun", "--outfile", bundledJs],
       { stdio: "ignore" }
     );
-    if (buildRes.status === 0 && existsSync(bundledJs)) {
+    const buildServer = spawnSync(
+      BUN_BIN,
+      ["build", join(PROJECT_ROOT, "packages", "daemon", "server.ts"), "--target=bun", "--outfile", bundledServerJs],
+      { stdio: "ignore" }
+    );
+    if (buildHost.status === 0 && existsSync(bundledJs)) {
+      const daemonEntry = buildServer.status === 0 && existsSync(bundledServerJs) ? bundledServerJs : "";
       const wrapper = `#!/usr/bin/env bash
 set -euo pipefail
+export MAC_PILOT_PROJECT_ROOT="${PROJECT_ROOT}"
+${daemonEntry ? `export MAC_PILOT_DAEMON_ENTRY="${daemonEntry}"` : ""}
 BUN_BIN="\${BUN_BIN:-$(command -v bun || true)}"
 if [ -z "$BUN_BIN" ] && [ -x "$HOME/.bun/bin/bun" ]; then
   BUN_BIN="$HOME/.bun/bin/bun"
 fi
 if [ -z "$BUN_BIN" ] && [ -x "/opt/homebrew/bin/bun" ]; then
   BUN_BIN="/opt/homebrew/bin/bun"
+fi
+if [ -z "$BUN_BIN" ] && [ -x "/usr/local/bin/bun" ]; then
+  BUN_BIN="/usr/local/bin/bun"
+fi
+if [ -z "$BUN_BIN" ] && [ -x "${BUN_BIN}" ]; then
+  BUN_BIN="${BUN_BIN}"
+fi
+if [ -z "$BUN_BIN" ] || [ ! -x "$BUN_BIN" ]; then
+  echo "mac-pilot-native-host: bun binary not found" >&2
+  exit 1
 fi
 exec "$BUN_BIN" run "${bundledJs}" "$@"
 `;
@@ -680,10 +703,37 @@ export async function runDoctor() {
   }
 
   const nmPath = getNativeMessagingManifestPath(home);
+  let nmStatus: "ok" | "warn" | "fail" = "warn";
+  let nmDetail = "Missing; run mac-pilot init";
+  if (existsSync(nmPath)) {
+    try {
+      const nm = JSON.parse(readFileSync(nmPath, "utf8")) as { path?: string; allowed_origins?: string[] };
+      const targetPath = String(nm.path || "");
+      const hasOrigin = Array.isArray(nm.allowed_origins) && nm.allowed_origins.includes(`chrome-extension://${EXTENSION_ID}/`);
+      const targetExists = Boolean(targetPath) && existsSync(targetPath);
+      const inDocuments = targetPath.startsWith(join(home, "Documents"));
+      if (!targetExists) {
+        nmStatus = "fail";
+        nmDetail = `Target missing: ${targetPath || "(empty)"}`;
+      } else if (!hasOrigin) {
+        nmStatus = "fail";
+        nmDetail = `Manifest missing extension origin chrome-extension://${EXTENSION_ID}/`;
+      } else if (inDocuments) {
+        nmStatus = "warn";
+        nmDetail = `Target inside ~/Documents may be blocked by macOS TCC: ${targetPath}`;
+      } else {
+        nmStatus = "ok";
+        nmDetail = `${nmPath} -> ${targetPath}`;
+      }
+    } catch {
+      nmStatus = "fail";
+      nmDetail = `Invalid JSON in ${nmPath}`;
+    }
+  }
   checks.push({
     name: "Native Messaging Host",
-    status: existsSync(nmPath) && existsSync(NATIVE_HOST_BIN) ? "ok" : "warn",
-    detail: existsSync(nmPath) ? nmPath : "Missing; run mac-pilot init",
+    status: nmStatus,
+    detail: nmDetail,
   });
 
   for (const binName of ["mac-pilot", "chrome-cli", "computer-cli", "mac-pilot-mcp"]) {

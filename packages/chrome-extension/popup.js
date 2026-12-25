@@ -63,6 +63,7 @@ function refresh() {
 }
 
 reconnectBtn.addEventListener("click", () => {
+  refreshAttempts = 0;
   statusEl.textContent = t("statusReconnecting", "Reconnecting...");
   chrome.runtime.sendMessage({ type: "reconnect" }, () => {
     setTimeout(refresh, 400);

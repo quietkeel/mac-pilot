@@ -21,9 +21,10 @@ const originArg = process.argv[2] && process.argv[2].startsWith("chrome-extensio
   : `chrome-extension://${EXTENSION_ID}`;
 const WS_URL = `ws://127.0.0.1:${DEFAULT_PORT}/ext?token=${encodeURIComponent(TOKEN)}`;
 const HEALTH_URL = `http://127.0.0.1:${DEFAULT_PORT}/health`;
-const SERVER_ENTRY = join(PROJECT_ROOT, "packages/daemon/server.ts");
+const SERVER_ENTRY = process.env.MAC_PILOT_DAEMON_ENTRY || join(PROJECT_ROOT, "packages/daemon/server.ts");
 
 let ws: WebSocket | null = null;
+let wsConnecting = false;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pingTimer: ReturnType<typeof setInterval> | null = null;
 let backoffMs = 500;
@@ -86,16 +87,19 @@ function scheduleReconnect() {
 }
 
 async function connectWs() {
-  if (shuttingDown) return;
+  if (shuttingDown || wsConnecting) return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
-
-  await ensureDaemonRunning();
-  if (shuttingDown) return;
-
+  wsConnecting = true;
   try {
+    await ensureDaemonRunning();
+    if (shuttingDown) return;
+
     const sock = new WebSocket(WS_URL, { headers: { Origin: originArg } } as any);
+    if (ws && ws !== sock) {
+      try { ws.close(); } catch {}
+    }
     ws = sock;
 
     sock.onopen = () => {
@@ -135,6 +139,8 @@ async function connectWs() {
     ws = null;
     sendToExtension({ type: "bridge_status", connected: false });
     scheduleReconnect();
+  } finally {
+    wsConnecting = false;
   }
 }
 

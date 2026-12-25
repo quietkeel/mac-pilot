@@ -167,12 +167,15 @@ function jsonResp(body: unknown, status = 200): Response {
   });
 }
 
-function isValidBearer(auth: string): boolean {
-  const expected = `Bearer ${LOCAL_TOKEN}`;
-  const a = Buffer.from(auth, "utf8");
-  const b = Buffer.from(expected, "utf8");
+function safeEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left, "utf8");
+  const b = Buffer.from(right, "utf8");
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+function isValidBearer(auth: string): boolean {
+  return safeEqual(auth, `Bearer ${LOCAL_TOKEN}`);
 }
 
 function rejectAllPendingExt(reason: string) {
@@ -207,7 +210,7 @@ function pinAllowedExtension(origin: string) {
 function isAllowedWsRequest(req: Request, url: URL): boolean {
   const origin = req.headers.get("origin") || "";
   const queryToken = url.searchParams.get("token") || "";
-  if (queryToken && queryToken === LOCAL_TOKEN) return true;
+  if (queryToken && safeEqual(queryToken, LOCAL_TOKEN)) return true;
   if (origin.startsWith("chrome-extension://")) {
     const allowlist = readAllowedExtensions();
     if (allowlist.length === 0) {

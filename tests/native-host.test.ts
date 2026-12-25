@@ -114,4 +114,59 @@ describe("Native Messaging Host & Deterministic Extension ID", () => {
       host.kill();
     }
   });
+
+  test("installed bundled native host auto-spawns daemon on cold start", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "mac-pilot-cold-home-"));
+    const coldPort = 19295;
+    const coldCfgDir = mkdtempSync(join(tmpdir(), "mac-pilot-cold-cfg-"));
+    let spawnedPid: number | null = null;
+    try {
+      installNativeMessagingHost(fakeHome);
+      const installedBin = getInstalledNativeHostBin(fakeHome);
+      const host = spawn(installedBin, [`chrome-extension://${EXTENSION_ID}/`], {
+        env: {
+          HOME: fakeHome,
+          PATH: "/usr/bin:/bin",
+          MAC_PILOT_PORT: String(coldPort),
+          MAC_PILOT_CONFIG_DIR: coldCfgDir,
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      const frames: any[] = [];
+      let buf = Buffer.alloc(0);
+      host.stdout!.on("data", (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 4) {
+          const len = buf.readUInt32LE(0);
+          if (buf.length < 4 + len) break;
+          frames.push(JSON.parse(buf.subarray(4, 4 + len).toString("utf8")));
+          buf = buf.subarray(4 + len);
+        }
+      });
+
+      try {
+        for (let i = 0; i < 60; i++) {
+          if (frames.some((f) => f.type === "bridge_status" && f.connected === true)) break;
+          await Bun.sleep(100);
+        }
+        expect(frames.some((f) => f.type === "bridge_status" && f.connected === true)).toBe(true);
+
+        const healthRes = await fetch(`http://127.0.0.1:${coldPort}/health`);
+        expect(healthRes.ok).toBe(true);
+        const health = (await healthRes.json()) as any;
+        spawnedPid = health.pid;
+        expect(health.extensionConnected).toBe(true);
+      } finally {
+        host.stdin!.end();
+        host.kill();
+      }
+    } finally {
+      if (spawnedPid) {
+        try { process.kill(spawnedPid); } catch {}
+      }
+      rmSync(fakeHome, { recursive: true, force: true });
+      rmSync(coldCfgDir, { recursive: true, force: true });
+    }
+  });
 });
