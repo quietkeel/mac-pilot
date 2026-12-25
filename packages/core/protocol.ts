@@ -11,6 +11,9 @@ export const APP_BUNDLE_BIN = `${APP_BUNDLE_PATH}/Contents/MacOS/mac-pilot-deskt
 export const RAW_DESKTOP_BIN = `${PROJECT_ROOT}/packages/desktop-swift/.build/release/mac-pilot-desktop`;
 export const DESKTOP_BIN = existsSync(APP_BUNDLE_BIN) ? APP_BUNDLE_BIN : RAW_DESKTOP_BIN;
 export const EXTENSION_DIR = `${PROJECT_ROOT}/packages/chrome-extension`;
+export const EXTENSION_ID = "mkljbngjimaenbdmgpnmhjpihflmnkoa";
+export const NATIVE_HOST_NAME = "com.mac_pilot.chrome_bridge";
+export const NATIVE_HOST_BIN = `${PROJECT_ROOT}/packages/native-host/mac-pilot-native-host`;
 export const LEGACY_EXTENSION_DIR = process.env.MAC_PILOT_LEGACY_EXTENSION_DIR || "";
 
 export interface HealthResponse {

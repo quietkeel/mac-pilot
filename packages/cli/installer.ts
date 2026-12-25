@@ -12,7 +12,16 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { getHealth } from "../core/client.ts";
-import { APP_BUNDLE_PATH, DEFAULT_PORT, DESKTOP_BIN, EXTENSION_DIR, PROJECT_ROOT } from "../core/protocol.ts";
+import {
+  APP_BUNDLE_PATH,
+  DEFAULT_PORT,
+  DESKTOP_BIN,
+  EXTENSION_DIR,
+  EXTENSION_ID,
+  NATIVE_HOST_BIN,
+  NATIVE_HOST_NAME,
+  PROJECT_ROOT,
+} from "../core/protocol.ts";
 import { getOrCreateToken, getTokenPath } from "../core/token.ts";
 
 const CLI_ENTRY = `${PROJECT_ROOT}/packages/cli/index.ts`;
@@ -420,6 +429,55 @@ description: Routing rules for mac-pilot (chrome-cli / computer-cli) in Antigrav
   return true;
 }
 
+function getNativeMessagingManifestPath(home = homedir()): string {
+  return join(
+    home,
+    "Library",
+    "Application Support",
+    "Google",
+    "Chrome",
+    "NativeMessagingHosts",
+    `${NATIVE_HOST_NAME}.json`
+  );
+}
+
+export function installNativeMessagingHost(home = homedir()): string[] {
+  chmodSync(NATIVE_HOST_BIN, 0o755);
+  const manifest = {
+    name: NATIVE_HOST_NAME,
+    description: "MacPilot Chrome Native Messaging Host",
+    path: NATIVE_HOST_BIN,
+    type: "stdio",
+    allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
+  };
+  const body = JSON.stringify(manifest, null, 2) + "\n";
+
+  const targets = [getNativeMessagingManifestPath(home)];
+  for (const browserBase of [
+    join(home, "Library", "Application Support", "Chromium"),
+    join(home, "Library", "Application Support", "BraveSoftware", "Brave-Browser"),
+    join(home, "Library", "Application Support", "Microsoft Edge"),
+  ]) {
+    if (existsSync(browserBase)) {
+      targets.push(join(browserBase, "NativeMessagingHosts", `${NATIVE_HOST_NAME}.json`));
+    }
+  }
+
+  for (const target of targets) {
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, body, { mode: 0o644 });
+  }
+
+  // Ensure daemon's allowed-extensions.json includes the deterministic EXTENSION_ID
+  const configDir = dirname(getTokenPath());
+  const allowedPath = join(configDir, "allowed-extensions.json");
+  const expectedOrigin = `chrome-extension://${EXTENSION_ID}`;
+  if (home === homedir() && existsSync(configDir)) {
+    writeFileSync(allowedPath, JSON.stringify([expectedOrigin], null, 2) + "\n", { mode: 0o600 });
+  }
+  return targets;
+}
+
 export async function runInit(optsOrClient: InitOptions | string = {}) {
   const home = homedir();
   const localBin = join(home, ".local", "bin");
@@ -446,6 +504,7 @@ export async function runInit(optsOrClient: InitOptions | string = {}) {
     }
   }
 
+  let nativeMessagingHosts: string[] = [];
   if (!dryRun) {
     getOrCreateToken();
     mkdirSync(localBin, { recursive: true });
@@ -460,6 +519,7 @@ export async function runInit(optsOrClient: InitOptions | string = {}) {
 
     writeMcpWrapper(join(userBin, "chrome-mcp"), ["--mode=chrome"]);
     writeMcpWrapper(join(userBin, "computer-mcp"), ["--mode=computer"]);
+    nativeMessagingHosts = installNativeMessagingHost(home);
   }
 
   const detectedClients: string[] = [];
@@ -524,6 +584,8 @@ export async function runInit(optsOrClient: InitOptions | string = {}) {
         cliReadyAgents: CLI_COMPATIBLE_AGENTS,
         updatedConfigs,
         skippedDueToNative,
+        nativeMessagingHosts: dryRun ? [getNativeMessagingManifestPath(home)] : nativeMessagingHosts,
+        extensionId: EXTENSION_ID,
         extensionDir: EXTENSION_DIR,
       },
       null,
@@ -579,6 +641,13 @@ export async function runDoctor() {
     checks.push({ name: "Daemon", status: "warn", detail: `Not running on port ${DEFAULT_PORT}` });
     checks.push({ name: "Chrome Extension", status: "warn", detail: "Daemon offline" });
   }
+
+  const nmPath = getNativeMessagingManifestPath(home);
+  checks.push({
+    name: "Native Messaging Host",
+    status: existsSync(nmPath) && existsSync(NATIVE_HOST_BIN) ? "ok" : "warn",
+    detail: existsSync(nmPath) ? nmPath : "Missing; run mac-pilot init",
+  });
 
   for (const binName of ["mac-pilot", "chrome-cli", "computer-cli", "mac-pilot-mcp"]) {
     const p = join(localBin, binName);

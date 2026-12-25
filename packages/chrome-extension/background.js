@@ -1,3 +1,4 @@
+const NATIVE_HOST_NAME = "com.mac_pilot.chrome_bridge";
 const BRIDGE_WS = "ws://127.0.0.1:19222/ext";
 const attachedTabs = new Set();
 const tabStates = new Map();
@@ -45,13 +46,22 @@ async function savePrivacyConfig(patch) {
 
 const privacyReady = loadPrivacyConfig();
 
+let nativePort = null;
+let bridgeConnected = false;
+let nativeHostMissing = false;
+let lastNativeError = "";
 let ws = null;
 let reconnectTimer = null;
 let pingTimer = null;
+let wsBackoffMs = 2000;
+
+function isBridgeConnected() {
+  return Boolean((nativePort && bridgeConnected) || (ws && ws.readyState === WebSocket.OPEN));
+}
 
 function updateToolbarBadge() {
   try {
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
+    if (!isBridgeConnected()) {
       chrome.action.setBadgeText({ text: "!" });
       chrome.action.setBadgeBackgroundColor({ color: "#dc2626" });
     } else if (privacyConfig.globalPaused) {
@@ -218,7 +228,10 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const statusPayload = () => ({
-    connected: Boolean(ws && ws.readyState === WebSocket.OPEN),
+    connected: isBridgeConnected(),
+    transport: nativePort ? "native" : ws && ws.readyState === WebSocket.OPEN ? "ws" : "none",
+    nativeHostMissing,
+    lastNativeError,
     privacyEnabled: privacyConfig.privacyEnabled,
     globalPaused: privacyConfig.globalPaused,
     blockedDomains: privacyConfig.blockedDomains,
@@ -249,6 +262,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 function forceReconnect() {
+  nativeHostMissing = false;
+  wsBackoffMs = 2000;
+  if (nativePort) {
+    try {
+      nativePort.postMessage({ type: "reconnect" });
+      return;
+    } catch {
+      nativePort = null;
+      bridgeConnected = false;
+    }
+  }
   if (ws) {
     try { ws.close(); } catch {}
     ws = null;
@@ -256,15 +280,87 @@ function forceReconnect() {
   ensureConnected();
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(delayMs = 2000) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     ensureConnected();
-  }, 2000);
+  }, delayMs);
 }
 
-function ensureConnected() {
+function sendToBridge(payload) {
+  if (nativePort) {
+    try {
+      nativePort.postMessage(payload);
+      return;
+    } catch {}
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {}
+  }
+}
+
+async function handleBridgeRequest(req) {
+  if (!req || typeof req !== "object") return;
+  if (req.type === "bridge_status") {
+    bridgeConnected = Boolean(req.connected);
+    updateToolbarBadge();
+    return;
+  }
+  if (req.type === "pong" || !req.id) return;
+
+  try {
+    const result = await dispatch(req.method, req.params || {});
+    sendToBridge({ id: req.id, ok: true, result });
+  } catch (err) {
+    sendToBridge({
+      id: req.id,
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+function connectNativeHost() {
+  if (nativePort) return true;
+  if (typeof chrome?.runtime?.connectNative !== "function") return false;
+  try {
+    const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+    nativePort = port;
+    bridgeConnected = false;
+    updateToolbarBadge();
+
+    port.onMessage.addListener((msg) => {
+      void handleBridgeRequest(msg);
+    });
+
+    port.onDisconnect.addListener(() => {
+      const errMsg = chrome.runtime?.lastError?.message || "";
+      lastNativeError = errMsg;
+      if (nativePort === port) {
+        nativePort = null;
+        bridgeConnected = false;
+        updateToolbarBadge();
+      }
+      if (/not found|forbidden|specified native messaging host/i.test(errMsg)) {
+        nativeHostMissing = true;
+        // Native host not registered yet: fall back to WebSocket with backoff
+        scheduleReconnect(2000);
+      } else {
+        nativeHostMissing = false;
+        scheduleReconnect(2000);
+      }
+    });
+    return true;
+  } catch {
+    nativePort = null;
+    return false;
+  }
+}
+
+function ensureWsConnected() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -273,11 +369,14 @@ function ensureConnected() {
   } catch {
     ws = null;
     updateToolbarBadge();
-    scheduleReconnect();
+    const delay = wsBackoffMs;
+    wsBackoffMs = Math.min(30000, wsBackoffMs * 2);
+    scheduleReconnect(delay);
     return;
   }
 
   ws.onopen = () => {
+    wsBackoffMs = 2000;
     updateToolbarBadge();
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = setInterval(() => {
@@ -287,27 +386,14 @@ function ensureConnected() {
     }, 20000);
   };
 
-  ws.onmessage = async (event) => {
+  ws.onmessage = (event) => {
     let req;
     try {
       req = JSON.parse(String(event.data));
     } catch {
       return;
     }
-    if (req.type === "pong" || !req.id) return;
-
-    try {
-      const result = await dispatch(req.method, req.params || {});
-      ws?.send(JSON.stringify({ id: req.id, ok: true, result }));
-    } catch (err) {
-      ws?.send(
-        JSON.stringify({
-          id: req.id,
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
-    }
+    void handleBridgeRequest(req);
   };
 
   ws.onclose = () => {
@@ -317,10 +403,25 @@ function ensureConnected() {
     }
     ws = null;
     updateToolbarBadge();
-    scheduleReconnect();
+    const delay = wsBackoffMs;
+    wsBackoffMs = Math.min(30000, wsBackoffMs * 2);
+    scheduleReconnect(delay);
   };
 
   ws.onerror = () => {};
+}
+
+function ensureConnected() {
+  if (nativePort) {
+    if (!bridgeConnected) {
+      try { nativePort.postMessage({ type: "ping" }); } catch {}
+    }
+    return;
+  }
+  if (!nativeHostMissing && connectNativeHost()) {
+    return;
+  }
+  ensureWsConnected();
 }
 
 ensureConnected();

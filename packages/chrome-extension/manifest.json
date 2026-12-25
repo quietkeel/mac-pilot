@@ -3,13 +3,14 @@
   "default_locale": "en",
   "name": "__MSG_extName__",
   "version": "3.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl+xOvB4EmI7qpBOM0hJd95/+kcIWjtYZzA+Lh4fmv9N3ffnffOEnyxlI30d7pHp780UIY6HLXdOLCb/PrjQPCAypaut3baoWmOaMDoukWuOIlrFLpEA95NCWrHpW1iAI3mjL1cWWV4zm9p7JsywE5rAmz11R1Zn87109OmQYB7OztRUhr5Ku2m+2ovPYbtuhd3YqgeUvEmvCi65nlvD3m2as5nWv50vWhzt5waRE24kPetk93+L2sC9zBloc+1HdT+qJ5gShr+l5y5avw2RjO2arhz8nBGudakVsXVR0McFyU4NSCUjeD/9Oeod80utnEsGeI9wshjLOFQjVHWi4OwIDAQAB",
   "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["debugger", "tabs", "tabGroups", "alarms", "storage"],
+  "permissions": ["debugger", "tabs", "tabGroups", "alarms", "storage", "nativeMessaging"],
   "host_permissions": ["http://127.0.0.1/*"],
   "background": {
     "service_worker": "background.js"

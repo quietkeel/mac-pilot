@@ -47,6 +47,7 @@ function render(resp) {
   pauseBtn.className = currentPaused ? "primary" : "warn";
 }
 
+let refreshAttempts = 0;
 function refresh() {
   chrome.runtime.sendMessage({ type: "get_status" }, (resp) => {
     if (chrome.runtime.lastError || !resp) {
@@ -54,6 +55,10 @@ function refresh() {
       return;
     }
     render(resp);
+    if (!resp.connected && refreshAttempts < 5) {
+      refreshAttempts++;
+      setTimeout(refresh, 400);
+    }
   });
 }
 
