@@ -49,6 +49,7 @@ const privacyReady = loadPrivacyConfig();
 let nativePort = null;
 let bridgeConnected = false;
 let nativeHostMissing = false;
+let nativeHostFailures = 0;
 let lastNativeError = "";
 let ws = null;
 let reconnectTimer = null;
@@ -263,6 +264,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 function forceReconnect() {
   nativeHostMissing = false;
+  nativeHostFailures = 0;
   wsBackoffMs = 2000;
   if (nativePort) {
     try {
@@ -333,6 +335,7 @@ function connectNativeHost() {
     updateToolbarBadge();
 
     port.onMessage.addListener((msg) => {
+      nativeHostFailures = 0;
       void handleBridgeRequest(msg);
     });
 
@@ -344,13 +347,14 @@ function connectNativeHost() {
         bridgeConnected = false;
         updateToolbarBadge();
       }
-      if (/not found|forbidden|specified native messaging host/i.test(errMsg)) {
+      nativeHostFailures++;
+      if (/not found|forbidden|specified native messaging host/i.test(errMsg) || nativeHostFailures >= 2) {
         nativeHostMissing = true;
-        // Native host not registered yet: fall back to WebSocket with backoff
-        scheduleReconnect(2000);
+        // Native host unavailable or exited repeatedly: fall back to WebSocket with backoff
+        scheduleReconnect(500);
       } else {
         nativeHostMissing = false;
-        scheduleReconnect(2000);
+        scheduleReconnect(1000);
       }
     });
     return true;

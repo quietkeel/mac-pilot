@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -441,12 +442,48 @@ function getNativeMessagingManifestPath(home = homedir()): string {
   );
 }
 
+export function getInstalledNativeHostBin(home = homedir()): string {
+  return join(home, ".local", "share", "mac-pilot", "native-host", "mac-pilot-native-host");
+}
+
 export function installNativeMessagingHost(home = homedir()): string[] {
   chmodSync(NATIVE_HOST_BIN, 0o755);
+
+  // Install a self-contained copy outside ~/Documents so macOS TCC never blocks Chrome's child process.
+  const hostDir = join(home, ".local", "share", "mac-pilot", "native-host");
+  const installedBin = getInstalledNativeHostBin(home);
+  const bundledJs = join(hostDir, "host.js");
+  let hostPath = NATIVE_HOST_BIN;
+
+  try {
+    mkdirSync(hostDir, { recursive: true });
+    const buildRes = spawnSync(
+      BUN_BIN,
+      ["build", join(PROJECT_ROOT, "packages", "native-host", "host.ts"), "--target=bun", "--outfile", bundledJs],
+      { stdio: "ignore" }
+    );
+    if (buildRes.status === 0 && existsSync(bundledJs)) {
+      const wrapper = `#!/usr/bin/env bash
+set -euo pipefail
+BUN_BIN="\${BUN_BIN:-$(command -v bun || true)}"
+if [ -z "$BUN_BIN" ] && [ -x "$HOME/.bun/bin/bun" ]; then
+  BUN_BIN="$HOME/.bun/bin/bun"
+fi
+if [ -z "$BUN_BIN" ] && [ -x "/opt/homebrew/bin/bun" ]; then
+  BUN_BIN="/opt/homebrew/bin/bun"
+fi
+exec "$BUN_BIN" run "${bundledJs}" "$@"
+`;
+      writeFileSync(installedBin, wrapper, { mode: 0o755 });
+      chmodSync(installedBin, 0o755);
+      hostPath = installedBin;
+    }
+  } catch {}
+
   const manifest = {
     name: NATIVE_HOST_NAME,
     description: "MacPilot Chrome Native Messaging Host",
-    path: NATIVE_HOST_BIN,
+    path: hostPath,
     type: "stdio",
     allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
   };

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXTENSION_ID, NATIVE_HOST_BIN, NATIVE_HOST_NAME, PROJECT_ROOT } from "../packages/core/protocol.ts";
 import { getOrCreateToken } from "../packages/core/token.ts";
-import { installNativeMessagingHost } from "../packages/cli/installer.ts";
+import { getInstalledNativeHostBin, installNativeMessagingHost } from "../packages/cli/installer.ts";
 import { encodeNativeMessage } from "../packages/native-host/host.ts";
 
 const TEST_PORT = 19296;
@@ -58,7 +58,7 @@ describe("Native Messaging Host & Deterministic Extension ID", () => {
       expect(written.length).toBeGreaterThanOrEqual(1);
       const parsed = JSON.parse(readFileSync(written[0], "utf8"));
       expect(parsed.name).toBe(NATIVE_HOST_NAME);
-      expect(parsed.path).toBe(NATIVE_HOST_BIN);
+      expect(parsed.path).toBe(getInstalledNativeHostBin(fakeHome));
       expect(parsed.type).toBe("stdio");
       expect(parsed.allowed_origins).toEqual([`chrome-extension://${EXTENSION_ID}/`]);
     } finally {
