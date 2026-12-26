@@ -40,7 +40,7 @@ describe("Swift 6 Desktop Engine", () => {
     proc.stdin.flush();
     const shot = await readNextLine();
     expect(shot.ok).toBe(true);
-    expect(shot.image.width).toBe(1024);
+    expect(shot.image.width).toBe(896);
     expect(shot.image.mimeType).toBe("image/jpeg");
     const raw = Buffer.from(shot.image.data, "base64");
     expect(raw[0]).toBe(0xff);

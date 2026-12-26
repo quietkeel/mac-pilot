@@ -43,6 +43,9 @@ final class DesktopEngine {
     var lastImgH: Int = 576
     let ax = AXEngine()
     let hud = OverlayHUD()
+    private var cachedDisplay: SCDisplay?
+    private var cachedOwnWins: [SCWindow] = []
+    private var cachedDisplayAt: Date = .distantPast
     private var isQueueBusy = false
     private var queueWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -209,16 +212,6 @@ final class DesktopEngine {
     func captureJPEG(maxWidth: Int, quality: Double, region: [Double]?, space: String, windowId: UInt32?, appName: String?) async throws -> [String: Any] {
         refreshLogicalSize()
         let maxW = max(320, min(3840, maxWidth))
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        } catch {
-            throw NSError(
-                domain: "mac-pilot",
-                code: 4,
-                userInfo: [NSLocalizedDescriptionKey: "ScreenCaptureKit failed (check macOS Screen Recording permission): \(error.localizedDescription)"]
-            )
-        }
 
         let filter: SCContentFilter
         let config = SCStreamConfiguration()
@@ -241,6 +234,16 @@ final class DesktopEngine {
         }
 
         if let wid = resolvedWid {
+            let content: SCShareableContent
+            do {
+                content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            } catch {
+                throw NSError(
+                    domain: "mac-pilot",
+                    code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: "ScreenCaptureKit failed (check macOS Screen Recording permission): \(error.localizedDescription)"]
+                )
+            }
             guard let scWin = content.windows.first(where: { $0.windowID == wid }) else {
                 throw NSError(domain: "mac-pilot", code: 15, userInfo: [NSLocalizedDescriptionKey: "Window not found for ScreenCaptureKit (wid=\(wid))"])
             }
@@ -253,12 +256,26 @@ final class DesktopEngine {
             config.width = outW
             config.height = outH
         } else {
-            guard let display = content.displays.first else {
-                throw NSError(domain: "mac-pilot", code: 5, userInfo: [NSLocalizedDescriptionKey: "No active display found"])
+            if cachedDisplay == nil || Date().timeIntervalSince(cachedDisplayAt) > 10.0 {
+                let content: SCShareableContent
+                do {
+                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                } catch {
+                    throw NSError(
+                        domain: "mac-pilot",
+                        code: 4,
+                        userInfo: [NSLocalizedDescriptionKey: "ScreenCaptureKit failed (check macOS Screen Recording permission): \(error.localizedDescription)"]
+                    )
+                }
+                guard let display = content.displays.first else {
+                    throw NSError(domain: "mac-pilot", code: 5, userInfo: [NSLocalizedDescriptionKey: "No active display found"])
+                }
+                let myPid = ProcessInfo.processInfo.processIdentifier
+                cachedDisplay = display
+                cachedOwnWins = content.windows.filter { $0.owningApplication?.processID == myPid }
+                cachedDisplayAt = Date()
             }
-            let myPid = ProcessInfo.processInfo.processIdentifier
-            let ownWins = content.windows.filter { $0.owningApplication?.processID == myPid }
-            filter = SCContentFilter(display: display, excludingWindows: ownWins)
+            filter = SCContentFilter(display: cachedDisplay!, excludingWindows: cachedOwnWins)
             if let region, region.count == 4 {
                 var rx = region[0], ry = region[1], rw = region[2], rh = region[3]
                 if space != "logical" {
@@ -280,7 +297,13 @@ final class DesktopEngine {
             }
         }
 
-        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let cgImage: CGImage
+        do {
+            cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            cachedDisplay = nil
+            throw error
+        }
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw NSError(domain: "mac-pilot", code: 6, userInfo: [NSLocalizedDescriptionKey: "Failed to create JPEG encoder"])
@@ -392,11 +415,11 @@ final class DesktopEngine {
             return ("paused=\(hud.isPaused)", nil, false, ["paused": hud.isPaused])
 
         case "screenshot":
-            let maxW = (args["max_width"] as? NSNumber)?.intValue ?? 1024
+            let maxW = (args["max_width"] as? NSNumber)?.intValue ?? 896
             let region = (args["region"] as? [NSNumber])?.map { $0.doubleValue }
             let wid = (args["window_id"] as? NSNumber)?.uint32Value
             let appName = args["app"] as? String
-            let shot = try await captureJPEG(maxWidth: maxW, quality: 0.60, region: region, space: space, windowId: wid, appName: appName)
+            let shot = try await captureJPEG(maxWidth: maxW, quality: 0.52, region: region, space: space, windowId: wid, appName: appName)
             return (shot["meta"] as? String ?? "", shot, false, [:])
 
         case "cursor_position":
@@ -517,8 +540,8 @@ final class DesktopEngine {
         }
         return await enqueue {
             do {
-                let settleMs = max(0, min(3000, (args["settle_ms"] as? NSNumber)?.intValue ?? 80))
-            let maxW = (args["max_width"] as? NSNumber)?.intValue ?? 1024
+                let settleMs = max(0, min(3000, (args["settle_ms"] as? NSNumber)?.intValue ?? 50))
+            let maxW = (args["max_width"] as? NSNumber)?.intValue ?? 896
             let maxNodes = (args["maxNodes"] as? NSNumber)?.intValue ?? 120
             let wid = (args["window_id"] as? NSNumber)?.uint32Value
             let appName = args["app"] as? String
@@ -533,7 +556,7 @@ final class DesktopEngine {
                 for (idx, sub) in subs.enumerated() {
                     let res = try await executeSingle(sub)
                     logs.append("\(idx + 1). \(res.text)")
-                    if idx < subs.count - 1 { try await Task.sleep(for: .milliseconds(40)) }
+                    if idx < subs.count - 1 { try await Task.sleep(for: .milliseconds(25)) }
                 }
                 let wantShot = (args["screenshot_after"] as? Bool) ?? !wantSnap
                 var shot: [String: Any]?
@@ -546,7 +569,7 @@ final class DesktopEngine {
                     snapTree = snap["tree"] as? String
                 }
                 if wantShot {
-                    shot = try await captureJPEG(maxWidth: maxW, quality: 0.50, region: nil, space: "image", windowId: wid, appName: appName)
+                    shot = try await captureJPEG(maxWidth: maxW, quality: 0.42, region: nil, space: "image", windowId: wid, appName: appName)
                 }
                 if let snapTree { logs.append(snapTree) }
                 var out: [String: Any] = ["ok": true, "text": logs.joined(separator: "\n")]
@@ -573,7 +596,7 @@ final class DesktopEngine {
                     }
                 }
                 if wantShot {
-                    out["image"] = try await captureJPEG(maxWidth: maxW, quality: 0.50, region: nil, space: "image", windowId: wid, appName: appName)
+                    out["image"] = try await captureJPEG(maxWidth: maxW, quality: 0.42, region: nil, space: "image", windowId: wid, appName: appName)
                 }
             }
                 return out

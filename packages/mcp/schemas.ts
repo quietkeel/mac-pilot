@@ -112,9 +112,8 @@ export const COMPUTER_TOOL_DEF = {
   name: "computer",
   description:
     "Fast native macOS desktop control via MacPilot.app (Swift 6 AXUIElement + ScreenCaptureKit + CoreGraphics). " +
-    "Prefer `list_windows` -> `act(app, target)` or `snapshot(app)` + `click_ref`/`type_ref` for background zero-focus control; " +
-    "use `screenshot(app='AppName')` for single-window capture without exposing your full desktop. " +
-    "Coordinate-based interactive actions return the updated 1024px JPEG screenshot by default (`screenshot_after=true`).",
+    "SPEED RULE: Prefer `list_windows` -> `snapshot(app)` + `batch` (`click_ref`/`type_ref`/`key`) with `snapshot_after=true, screenshot_after=false`, or `act(app, target)` to avoid slow screenshot round-trips. " +
+    "Only use `screenshot(app='AppName')` when visual layout inspection is required; coordinate-based interactive actions return an 896px JPEG screenshot by default unless `screenshot_after=false` or `snapshot_after=true`.",
   inputSchema: {
     type: "object",
     properties: {

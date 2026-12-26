@@ -425,9 +425,10 @@ description: Routing rules for mac-pilot (chrome-cli / computer-cli) in Antigrav
 - \`chrome-cli\` (browser) and \`computer-cli\` (macOS desktop) are installed in \`~/.local/bin/\`.
 - Prefer \`chrome-cli\` for all web tasks (background CDP via real Chrome logins, zero focus steal, \`✦ AGY\` tab group).
   - \`chrome-cli open <url>\` -> \`chrome-cli act <tabId> "<target>" [click|type <text>]\` -> \`chrome-cli snap [tabId]\`
-- Use \`computer-cli\` for native macOS apps:
-  - \`computer-cli windows [app]\` -> \`computer-cli snap <App>\` -> \`computer-cli act <App> "<target>"\`
-  - \`computer-cli shot /tmp/win.jpg --app <App>\` for single-window capture.
+- Use \`computer-cli\` / \`computer\` MCP for native macOS apps (minimize LLM round-trips & image tokens):
+  - Prefer \`list_windows\` -> \`snapshot(app)\` -> \`batch\` (\`click_ref\` + \`type_ref\` + \`key\`) with \`snapshot_after=true, screenshot_after=false\`, or \`act(app, target)\`.
+  - Pass \`screenshot_after=false\` on coordinate actions when you don't need visual verification, and pass \`app=<App>\` for single-window screenshots instead of full-screen.
+  - CLI: \`computer-cli windows [app]\` -> \`computer-cli snap <App>\` -> \`computer-cli act <App> "<target>"\`, or \`computer-cli shot /tmp/win.jpg --app <App>\`.
 - Confirm with the user before destructive file deletions, payments, publishing, or sensitive account actions.
 `;
   writeFileSync(rulePath, content);

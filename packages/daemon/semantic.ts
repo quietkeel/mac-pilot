@@ -130,7 +130,7 @@ export async function semanticAct(
   let match = findBestMatch(String(snap?.tree || ""), target, operation, cached);
 
   if (!match) {
-    await Bun.sleep(400);
+    await Bun.sleep(200);
     snap = await callExt("snapshot", baseTab);
     pageUrl = String(snap?.url || pageUrl);
     match = findBestMatch(String(snap?.tree || ""), target, operation, cached);
@@ -185,7 +185,7 @@ export async function semanticDesktopAct(
   let match = findBestMatch(String(snap?.tree || ""), target, operation, cached);
 
   if (!match) {
-    await Bun.sleep(350);
+    await Bun.sleep(150);
     snap = await callDesktop({ action: "snapshot", app, pid, maxNodes: params.maxNodes ?? 120 });
     match = findBestMatch(String(snap?.tree || ""), target, operation, cached);
   }
@@ -225,7 +225,7 @@ export async function semanticDesktopAct(
   let text = JSON.stringify(out);
 
   if (params.snapshot_after === true) {
-    await Bun.sleep(80);
+    await Bun.sleep(50);
     const afterSnap = await callDesktop({
       action: "snapshot",
       app: snap.app,
@@ -238,11 +238,11 @@ export async function semanticDesktopAct(
     }
   }
   if (params.screenshot_after === true) {
-    await Bun.sleep(80);
+    await Bun.sleep(50);
     const afterShot = await callDesktop({
       action: "screenshot",
       app: snap.app,
-      max_width: params.max_width ?? 1024,
+      max_width: params.max_width ?? 896,
     });
     if (afterShot?.image) out.image = afterShot.image;
   }
