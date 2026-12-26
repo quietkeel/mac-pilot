@@ -342,12 +342,15 @@ final class DesktopEngine {
     }
 
     private func waitIfPaused() async throws {
-        let deadline = Date().addingTimeInterval(15)
-        while hud.isPaused && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(250))
-        }
         if hud.isPaused {
-            throw NSError(domain: "mac-pilot", code: 30, userInfo: [NSLocalizedDescriptionKey: "Paused by user takeover HUD"])
+            throw NSError(
+                domain: "mac-pilot",
+                code: 30,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Desktop control is paused by Overlay HUD. Call set_paused(paused=false) or click Resume to continue."
+                ]
+            )
         }
     }
 
