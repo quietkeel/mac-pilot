@@ -60,18 +60,66 @@ function isBridgeConnected() {
   return Boolean((nativePort && bridgeConnected) || (ws && ws.readyState === WebSocket.OPEN));
 }
 
+const DEFAULT_ICON_PATHS = {
+  16: "icons/icon16.png",
+  32: "icons/icon32.png",
+  128: "icons/icon128.png",
+};
+let cachedIconBitmap = null;
+const dotImageDataCache = new Map();
+let lastBadgeState = "";
+
+async function getDotImageData(dotColor) {
+  if (dotImageDataCache.has(dotColor)) return dotImageDataCache.get(dotColor);
+  if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined" || !chrome.runtime?.getURL) {
+    return null;
+  }
+  if (!cachedIconBitmap) {
+    const res = await fetch(chrome.runtime.getURL("icons/icon32.png"));
+    const blob = await res.blob();
+    cachedIconBitmap = await createImageBitmap(blob);
+  }
+  const canvas = new OffscreenCanvas(32, 32);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(cachedIconBitmap, 0, 0, 32, 32);
+  // Crisp 7px status dot in bottom-right corner with subtle dark ring
+  ctx.beginPath();
+  ctx.arc(26, 26, 5, 0, Math.PI * 2);
+  ctx.fillStyle = "#18181b";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(26, 26, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = dotColor;
+  ctx.fill();
+  const imgData = ctx.getImageData(0, 0, 32, 32);
+  dotImageDataCache.set(dotColor, imgData);
+  return imgData;
+}
+
 function updateToolbarBadge() {
   try {
-    if (!isBridgeConnected()) {
-      chrome.action.setBadgeText({ text: "!" });
-      chrome.action.setBadgeBackgroundColor({ color: "#dc2626" });
-    } else if (privacyConfig.globalPaused) {
-      chrome.action.setBadgeText({ text: "⏸" });
-      chrome.action.setBadgeBackgroundColor({ color: "#d97706" });
-    } else {
-      chrome.action.setBadgeText({ text: "●" });
-      chrome.action.setBadgeBackgroundColor({ color: "#16a34a" });
+    chrome.action.setBadgeText({ text: "" });
+    const state = !isBridgeConnected() ? "disconnected" : privacyConfig.globalPaused ? "paused" : "connected";
+    if (state === lastBadgeState) return;
+    lastBadgeState = state;
+
+    if (state === "connected") {
+      chrome.action.setIcon({ path: DEFAULT_ICON_PATHS });
+      return;
     }
+
+    const dotColor = state === "paused" ? "#f59e0b" : "#ef4444";
+    void getDotImageData(dotColor)
+      .then((imgData) => {
+        if (lastBadgeState !== state) return;
+        if (imgData) {
+          chrome.action.setIcon({ imageData: { 32: imgData } });
+        } else {
+          chrome.action.setBadgeText({ text: " " });
+          chrome.action.setBadgeBackgroundColor({ color: dotColor });
+        }
+      })
+      .catch(() => {});
   } catch {}
 }
 
