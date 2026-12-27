@@ -39,12 +39,13 @@ let keyCodes: [String: CGKeyCode] = [
 final class DesktopEngine {
     var logicalW: Int = 1920
     var logicalH: Int = 1080
-    var lastImgW: Int = 1024
-    var lastImgH: Int = 576
+    var lastImgW: Int = 896
+    var lastImgH: Int = 504
     let ax = AXEngine()
     let hud = OverlayHUD()
     private var cachedDisplay: SCDisplay?
     private var cachedOwnWins: [SCWindow] = []
+    private var cachedOwnWinCount: Int = -1
     private var cachedDisplayAt: Date = .distantPast
     private var isQueueBusy = false
     private var queueWaiters: [CheckedContinuation<Void, Never>] = []
@@ -69,7 +70,7 @@ final class DesktopEngine {
 
     init() {
         refreshLogicalSize()
-        lastImgH = max(1, Int((Double(1024) * Double(logicalH) / Double(logicalW)).rounded()))
+        lastImgH = max(1, Int((Double(896) * Double(logicalH) / Double(logicalW)).rounded()))
     }
 
     func refreshLogicalSize() {
@@ -256,7 +257,8 @@ final class DesktopEngine {
             config.width = outW
             config.height = outH
         } else {
-            if cachedDisplay == nil || Date().timeIntervalSince(cachedDisplayAt) > 10.0 {
+            let currentHudWins = hud.windowCount
+            if cachedDisplay == nil || currentHudWins != cachedOwnWinCount || Date().timeIntervalSince(cachedDisplayAt) > 10.0 {
                 let content: SCShareableContent
                 do {
                     content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -273,6 +275,7 @@ final class DesktopEngine {
                 let myPid = ProcessInfo.processInfo.processIdentifier
                 cachedDisplay = display
                 cachedOwnWins = content.windows.filter { $0.owningApplication?.processID == myPid }
+                cachedOwnWinCount = currentHudWins
                 cachedDisplayAt = Date()
             }
             filter = SCContentFilter(display: cachedDisplay!, excludingWindows: cachedOwnWins)
@@ -478,6 +481,7 @@ final class DesktopEngine {
             return ("\(action) at logical=(\(String(format: "%.1f", pt.x)), \(String(format: "%.1f", pt.y)))", nil, true, [:])
 
         case "mouse_move":
+            try await waitIfPaused()
             guard let coord = (args["coordinate"] as? [NSNumber])?.map({ $0.doubleValue }) else {
                 throw NSError(domain: "mac-pilot", code: 10, userInfo: [NSLocalizedDescriptionKey: "'coordinate' is required"])
             }
@@ -556,7 +560,10 @@ final class DesktopEngine {
                     return ["ok": false, "error": "'actions' must be a non-empty array"]
                 }
                 var logs: [String] = []
-                for (idx, sub) in subs.enumerated() {
+                for (idx, rawSub) in subs.enumerated() {
+                    var sub = rawSub
+                    if sub["app"] == nil, let appName { sub["app"] = appName }
+                    if sub["pid"] == nil, let pid { sub["pid"] = pid }
                     let res = try await executeSingle(sub)
                     logs.append("\(idx + 1). \(res.text)")
                     if idx < subs.count - 1 { try await Task.sleep(for: .milliseconds(25)) }

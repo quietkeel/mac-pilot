@@ -160,8 +160,8 @@ export const COMPUTER_TOOL_DEF = {
       scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
       scroll_amount: { type: "integer", default: 5 },
       duration: { type: "number", default: 0.5 },
-      max_width: { type: "integer", default: 1024 },
-      settle_ms: { type: "integer", default: 80 },
+      max_width: { type: "integer", default: 896 },
+      settle_ms: { type: "integer", default: 50 },
       snapshot_after: {
         type: "boolean",
         description: "Attach updated compact AX tree after action (saves an extra LLM round-trip; defaults screenshot_after to false).",

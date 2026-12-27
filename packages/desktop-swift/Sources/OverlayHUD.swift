@@ -58,8 +58,16 @@ final class OverlayHUD {
         self.enabled = ProcessInfo.processInfo.environment["MAC_PILOT_NO_OVERLAY"] != "1"
     }
 
+    var windowCount: Int {
+        [frameWindow, cursorWindow, pillWindow].compactMap { $0 }.count
+    }
+
+    private func primaryScreen() -> NSScreen? {
+        NSScreen.screens.first ?? NSScreen.main
+    }
+
     private func ensureWindows() {
-        guard enabled, let screen = NSScreen.main else { return }
+        guard enabled, let screen = primaryScreen() else { return }
         let sf = screen.frame
 
         if frameWindow == nil {
@@ -192,7 +200,7 @@ final class OverlayHUD {
         frameWindow?.orderFrontRegardless()
         pillWindow?.orderFrontRegardless()
 
-        if let pt = logicalPoint, let screen = NSScreen.main, let cw = cursorWindow {
+        if let pt = logicalPoint, let screen = primaryScreen(), let cw = cursorWindow {
             // Convert CG top-left logical coordinates to AppKit bottom-left coordinates
             let screenTop = screen.frame.maxY
             let appKitY = screenTop - pt.y - 24

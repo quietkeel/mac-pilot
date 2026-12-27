@@ -34,6 +34,7 @@ async function loadPrivacyConfig() {
     if (typeof stored.globalPaused === "boolean") privacyConfig.globalPaused = stored.globalPaused;
     if (Array.isArray(stored.blockedDomains)) privacyConfig.blockedDomains = stored.blockedDomains;
   } catch {}
+  updateToolbarBadge();
 }
 
 async function savePrivacyConfig(patch) {
@@ -66,6 +67,7 @@ const DEFAULT_ICON_PATHS = {
   128: "icons/icon128.png",
 };
 let cachedIconBitmap = null;
+let cachedIconPromise = null;
 const dotImageDataCache = new Map();
 let lastBadgeState = "";
 
@@ -75,9 +77,20 @@ async function getDotImageData(dotColor) {
     return null;
   }
   if (!cachedIconBitmap) {
-    const res = await fetch(chrome.runtime.getURL("icons/icon32.png"));
-    const blob = await res.blob();
-    cachedIconBitmap = await createImageBitmap(blob);
+    if (!cachedIconPromise) {
+      cachedIconPromise = fetch(chrome.runtime.getURL("icons/icon32.png"))
+        .then((res) => res.blob())
+        .then((blob) => createImageBitmap(blob))
+        .then((bmp) => {
+          cachedIconBitmap = bmp;
+          return bmp;
+        })
+        .catch((err) => {
+          cachedIconPromise = null;
+          throw err;
+        });
+    }
+    await cachedIconPromise;
   }
   const canvas = new OffscreenCanvas(32, 32);
   const ctx = canvas.getContext("2d");
@@ -98,10 +111,10 @@ async function getDotImageData(dotColor) {
 
 function updateToolbarBadge() {
   try {
-    chrome.action.setBadgeText({ text: "" });
     const state = !isBridgeConnected() ? "disconnected" : privacyConfig.globalPaused ? "paused" : "connected";
     if (state === lastBadgeState) return;
     lastBadgeState = state;
+    chrome.action.setBadgeText({ text: "" });
 
     if (state === "connected") {
       chrome.action.setIcon({ path: DEFAULT_ICON_PATHS });
@@ -119,7 +132,9 @@ function updateToolbarBadge() {
           chrome.action.setBadgeBackgroundColor({ color: dotColor });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (lastBadgeState === state) lastBadgeState = "";
+      });
   } catch {}
 }
 

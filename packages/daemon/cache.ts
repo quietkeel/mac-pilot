@@ -77,7 +77,7 @@ export function makeActionCacheKey(pageUrl: string, operation: string, target: s
   let scope = "unknown";
   try {
     const u = new URL(pageUrl);
-    scope = `${u.origin}${u.pathname}`;
+    scope = u.origin && u.origin !== "null" ? `${u.origin}${u.pathname}` : `${u.protocol}//${u.host}${u.pathname}`;
   } catch {
     scope = String(pageUrl || "unknown").split("?")[0];
   }

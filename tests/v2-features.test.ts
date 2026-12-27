@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROJECT_ROOT } from "../packages/core/protocol.ts";
 import { getOrCreateToken } from "../packages/core/token.ts";
-import { clearActionCache } from "../packages/daemon/cache.ts";
+import { clearActionCache, makeActionCacheKey } from "../packages/daemon/cache.ts";
 
 const TEST_PORT = 19298;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
@@ -120,5 +120,13 @@ describe("mac-pilot v2.0 Features", () => {
     expect(cleared.data.result.cleared).toBeGreaterThanOrEqual(1);
 
     ws.close();
+  });
+
+  test("desktop:// action cache keys isolate distinct apps", () => {
+    const k1 = makeActionCacheKey("desktop://finder", "click", "New Folder");
+    const k2 = makeActionCacheKey("desktop://safari", "click", "New Folder");
+    expect(k1).not.toBe(k2);
+    expect(k1).toContain("desktop://finder");
+    expect(k2).toContain("desktop://safari");
   });
 });
