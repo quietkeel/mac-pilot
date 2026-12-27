@@ -49,6 +49,7 @@ final class OverlayHUD {
     private var pillButton: NSButton?
     private var pillLabel: NSTextField?
     private var fadeWork: DispatchWorkItem?
+    private var cursorFadeWork: DispatchWorkItem?
     private(set) var isPaused: Bool = false
 
     private let enabled: Bool
@@ -176,6 +177,8 @@ final class OverlayHUD {
         ).cgColor
         if paused {
             fadeWork?.cancel()
+            cursorFadeWork?.cancel()
+            cursorWindow?.orderOut(nil)
             frameWindow?.orderFrontRegardless()
             pillWindow?.orderFrontRegardless()
         } else {
@@ -195,8 +198,18 @@ final class OverlayHUD {
             let appKitY = screenTop - pt.y - 24
             cw.setFrameOrigin(NSPoint(x: pt.x - 13, y: appKitY))
             cw.orderFrontRegardless()
+            scheduleCursorHide()
         }
         scheduleHide()
+    }
+
+    private func scheduleCursorHide() {
+        cursorFadeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.cursorWindow?.orderOut(nil)
+        }
+        cursorFadeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     private func scheduleHide() {
@@ -209,6 +222,6 @@ final class OverlayHUD {
             self.pillWindow?.orderOut(nil)
         }
         fadeWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
     }
 }
